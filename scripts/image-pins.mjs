@@ -46,6 +46,15 @@ export function findPins(files) {
   return pins;
 }
 
+export function requireComposePostgres18(pins) {
+  const postgres = [...pins.values()].filter(
+    ({ repository, files }) => repository === "library/postgres" && files.has("compose.yaml"),
+  );
+  if (postgres.length !== 1 || !/^18(?:\.\d+)*(?:-[\w.-]+)?$/.test(postgres[0].tag)) {
+    throw new Error("compose.yaml must pin a PostgreSQL 18 image from mirror.gcr.io/library/postgres");
+  }
+}
+
 /** Newer releases of `tag` with the same prefix, variant, component count and
  * major version, newest first. Tags that are not versions have none. */
 export function newerTags(tag, candidates) {
@@ -150,6 +159,7 @@ async function main() {
     console.error("found no pinned images; the check is not looking at anything");
     return 1;
   }
+  requireComposePostgres18(pins);
   let failed = 0;
   for (const [key, pin] of [...pins.entries()].sort()) {
     const label = `${key.replace(/@.*/, "")} (${[...pin.files].sort().join(", ")})`;

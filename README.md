@@ -78,7 +78,8 @@ See [docs/development.md](docs/development.md) for requirements and details.
 Dependency updates wait at least 24 hours after their registry release timestamp.
 Dependabot applies a one-day cooldown and opens one weekly PR for eligible
 version updates across ecosystems, including the website and Storybook packages.
-The Compose PostgreSQL image receives updates within major version 18.
+The Compose PostgreSQL image receives updates within major version 18. The
+image-pin CI check requires a digest-pinned PostgreSQL 18 image.
 `node scripts/check-dependency-age.mjs origin/main` checks changed Go modules,
 npm lock entries, Terraform providers,
 pinned GitHub Actions, and official container-image selections. CI runs this
