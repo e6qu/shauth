@@ -76,9 +76,11 @@ See [docs/development.md](docs/development.md) for requirements and details.
 ## Dependency release policy
 
 Dependency updates wait at least 24 hours after their registry release timestamp.
-Dependabot applies a one-day cooldown and groups eligible updates by ecosystem,
-including the website and Storybook packages. `node scripts/check-dependency-age.mjs
-origin/main` checks changed Go modules, npm lock entries, Terraform providers,
+Dependabot applies a one-day cooldown and opens one weekly PR for eligible
+version updates across ecosystems, including the website and Storybook packages.
+The Compose PostgreSQL image receives updates within major version 18.
+`node scripts/check-dependency-age.mjs origin/main` checks changed Go modules,
+npm lock entries, Terraform providers,
 pinned GitHub Actions, and official container-image selections. CI runs this
 check before the integration jobs; it also covers security-update PRs, which
 Dependabot's own cooldown excludes. Registry failures and missing timestamps fail
