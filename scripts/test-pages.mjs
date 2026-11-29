@@ -41,35 +41,29 @@ try {
   assert.equal(new URL(page.url()).hash, '#main-content');
   await page.getByRole('button', { name: 'Signed-out screen', exact: true }).focus();
   await page.keyboard.press('Enter');
-  await page.locator('#screen-image[src$="signedout-light.png"]').waitFor();
-  await page.locator('#screen-image').evaluate(image => image.decode());
+  await waitForTourImage(page, 'signedout', 'light');
   assert.equal(await page.getByRole('button', { name: 'Signed-out screen', exact: true }).getAttribute('aria-pressed'), 'true');
   assert.match(await page.locator('#screen-caption').innerText(), /A clear place to finish/);
   await page.locator('#theme-toggle').click(); // system -> light
   await page.locator('#theme-toggle').click(); // light -> dark
-  await page.locator('#screen-image[src$="signedout-dark.png"]').waitFor();
-  await page.locator('#screen-image').evaluate(image => image.decode());
+  await waitForTourImage(page, 'signedout', 'dark');
   await page.reload({ waitUntil: 'networkidle' });
   assert.equal(await page.locator('html').getAttribute('data-theme'), 'dark');
-  await page.locator('#screen-image[src$="signin-dark.png"]').waitFor();
-  await page.locator('#screen-image').evaluate(image => image.decode());
+  await waitForTourImage(page, 'signin', 'dark');
   await page.locator('#theme-toggle').click(); // dark -> system
   await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
-  await page.locator('#screen-image[src$="signin-light.png"]').waitFor();
-  await page.locator('#screen-image').evaluate(image => image.decode());
+  await waitForTourImage(page, 'signin', 'light');
   await page.emulateMedia({ colorScheme: 'dark' });
-  await page.locator('#screen-image[src$="signin-dark.png"]').waitFor();
-  await page.locator('#screen-image').evaluate(image => image.decode());
+  await waitForTourImage(page, 'signin', 'dark');
 
   for (const theme of ['light', 'dark']) {
     await page.emulateMedia({ colorScheme: theme });
-    await page.locator('#screen-image').evaluate(image => image.decode());
     for (const width of [320, 390, 768, 1440]) {
       await page.setViewportSize({ width, height: 1000 });
-      for (const screen of ['Sign-in screen', 'Signed-out screen']) {
-        await page.getByRole('button', { name: screen, exact: true }).click();
-        await page.locator('#screen-image').evaluate(image => image.decode());
-        assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `Horizontal overflow: ${width}px ${theme} ${screen}`);
+      for (const [screen, label] of [['signin', 'Sign-in screen'], ['signedout', 'Signed-out screen']]) {
+        await page.getByRole('button', { name: label, exact: true }).click();
+        await waitForTourImage(page, screen, theme);
+        assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `Horizontal overflow: ${width}px ${theme} ${label}`);
       }
     }
   }
@@ -77,7 +71,7 @@ try {
     await page.getByRole('button', { name: 'Sign-in screen', exact: true }).click();
     for (const theme of ['light', 'dark']) {
       await page.emulateMedia({ colorScheme: theme });
-      await page.locator('#screen-image').evaluate(image => image.decode());
+      await waitForTourImage(page, 'signin', theme);
       await page.screenshot({ path: `${process.env.PAGES_SCREENSHOT_DIR}/pages-${theme}.png`, fullPage: true });
     }
     await page.setViewportSize({ width: 390, height: 844 });
@@ -109,6 +103,19 @@ async function snapshot(page, name) {
 async function fit(page, label) {
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `Horizontal overflow: ${label}`);
 }
+async function waitForTourImage(page, screen, theme) {
+  const asset = `assets/${screen}-${theme}.png`;
+  // The media query change handler may still be replacing the image source.
+  await page.waitForFunction(asset => {
+    const image = document.querySelector('#screen-image');
+    const expected = new URL(asset, document.baseURI).href;
+    return image?.src === expected && image.currentSrc === expected && image.complete && image.naturalWidth > 0;
+  }, asset, { timeout: 10000 }).catch(error => {
+    throw new Error(`Tour image did not load: ${asset}`, { cause: error });
+  });
+  await page.locator('#screen-image').evaluate(image => image.decode());
+}
+
 async function checkDemo(page, origin) {
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.goto(`${origin}/shauth/demo/`, { waitUntil: 'networkidle' });
