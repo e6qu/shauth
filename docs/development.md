@@ -67,10 +67,9 @@ Every job sets `timeout-minutes` of 15 or less, and
 
 ### Image pins
 
-Every image is a copy of a Docker Hub image, pinned by tag and digest:
-`public.ecr.aws/docker/library/<name>` for official images and
-`mirror.gcr.io/<repository>` for the rest, because Docker Hub limits anonymous
-pulls and the shared CI runners exhaust that limit. `scripts/image-pins.mjs`
+Docker Hub images use Google's mirror (`mirror.gcr.io`) with an explicit tag and
+the original index digest. Docker Hub and Amazon's public registry throttle
+shared runners. `scripts/image-pins.mjs`
 finds every such pin in the tracked files and reads Docker Hub's tag API and the
 mirror's manifest for it:
 
@@ -81,11 +80,9 @@ mirror's manifest for it:
 - **DRIFT** (fails): that newer digest or release is at least 24 hours old, or
   the mirror serves a different digest than the pin.
 
-Dependabot's `docker` updates still propose new versions, but it applies no
-cooldown to public.ecr.aws, so this check is what holds image pins to the
-24-hour rule. To bump a pin, take the digest Docker Hub serves for the tag and
-confirm the mirror serves the same one, for example with
-`docker buildx imagetools inspect public.ecr.aws/docker/library/node:<tag>`.
+The freshness check enforces the 24-hour rule for image pins. Resolve the
+digest on Docker Hub and verify Google's mirror serves it before updating a pin.
+For example, run `docker buildx imagetools inspect mirror.gcr.io/library/node:<tag>`.
 Run the check locally with:
 
 ```sh

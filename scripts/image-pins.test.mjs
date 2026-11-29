@@ -13,16 +13,23 @@ const MOVED = `sha256:${"b".repeat(64)}`;
 
 test("pins name the Docker Hub repository they copy", () => {
   const pins = findPins([
-    ["Dockerfile", `FROM public.ecr.aws/docker/library/golang:1.27.2-alpine@${PINNED} AS build`],
+    ["Dockerfile", `FROM mirror.gcr.io/library/golang:1.27.2-alpine@${PINNED} AS build`],
     ["ci.yml", `driver-opts: image=mirror.gcr.io/moby/buildkit:buildx-stable-1@${PINNED}`],
-    ["compose.yaml", "image: public.ecr.aws/docker/library/postgres:18-alpine"],
+    ["compose.yaml", "image: mirror.gcr.io/library/postgres:18-alpine"],
   ]);
   assert.deepEqual(
-    [...pins.values()].map(({ registry, repository, hub, tag }) => [registry, repository, hub, tag]),
+    [...pins.values()].map(({ repository, tag }) => [repository, tag]),
     [
-      ["public.ecr.aws/docker/library", "golang", "library/golang", "1.27.2-alpine"],
-      ["mirror.gcr.io", "moby/buildkit", "moby/buildkit", "buildx-stable-1"],
+      ["library/golang", "1.27.2-alpine"],
+      ["moby/buildkit", "buildx-stable-1"],
     ],
+  );
+});
+
+test("a rate-limited Amazon image fails even with a pinned digest", () => {
+  assert.throws(
+    () => findPins([["compose.yaml", `image: public.ecr.aws/docker/library/postgres:18-alpine@${PINNED}`]]),
+    /compose.yaml uses Amazon's rate-limited Docker Hub copy/,
   );
 });
 

@@ -2,10 +2,9 @@
 //
 // Fails when a pinned container image is behind what Docker Hub serves for it.
 //
-// Every image this repository pulls is a copy of a Docker Hub image, pinned by
-// tag and digest: public.ecr.aws/docker/library/<name> for official images and
-// mirror.gcr.io/<repository> for the rest. A digest that never moves rots, so
-// each pin is compared with Docker Hub:
+// Docker Hub images use Google's mirror at the original index digest.
+// This check compares the mirrored pins with Docker Hub.
+//
 //
 //   ok     the pin is the digest Docker Hub serves for its tag, and the mirror
 //          serves that digest too
@@ -15,18 +14,13 @@
 //   DRIFT  Docker Hub has had something newer for at least 24 hours, or the
 //          mirror serves a different digest than the pin: fails
 //
-// Dependabot does not cover this: it applies no cooldown to public.ecr.aws, and
-// its anonymous lookups there can exceed ECR Public's limit of one
-// unauthenticated request per second. This check makes a few requests per
-// image and spaces its ECR Public requests 1.1 seconds apart.
-
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { setTimeout as sleep } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 
 export const WAIT_MS = 24 * 60 * 60 * 1000;
-const PIN = /(public\.ecr\.aws\/docker\/library|mirror\.gcr\.io)\/([a-z0-9._/-]+):([\w.-]+)@(sha256:[0-9a-f]{64})/g;
+const PIN = /mirror\.gcr\.io\/([a-z0-9._/-]+):([\w.-]+)@(sha256:[0-9a-f]{64})/g;
+const AMAZON_COPY = /public\.ecr\.aws\/docker\/library\/[a-z0-9._/-]+/;
 const VERSION = /^(v?)(\d+(?:\.\d+)*)(-[\w.-]+)?$/;
 const INDEX_TYPES = [
   "application/vnd.oci.image.index.v1+json",
@@ -34,16 +28,17 @@ const INDEX_TYPES = [
   "application/vnd.oci.image.manifest.v1+json",
   "application/vnd.docker.distribution.manifest.v2+json",
 ].join(", ");
-const ECR_SPACING_MS = 1100;
 
 /** Map each distinct pin to the files that name it. */
 export function findPins(files) {
   const pins = new Map();
   for (const [path, text] of files) {
-    for (const [, registry, repository, tag, digest] of text.matchAll(PIN)) {
-      const hub = registry === "mirror.gcr.io" && repository.includes("/") ? repository : `library/${repository}`;
-      const key = `${registry}/${repository}:${tag}@${digest}`;
-      const pin = pins.get(key) ?? { registry, repository, hub, tag, digest, files: new Set() };
+    const amazonCopy = text.match(AMAZON_COPY);
+    if (amazonCopy) {
+      throw new Error(`${path} uses Amazon's rate-limited Docker Hub copy ${amazonCopy[0]}. Use mirror.gcr.io.`);
+    }
+    for (const [key, repository, tag, digest] of text.matchAll(PIN)) {
+      const pin = pins.get(key) ?? { repository, tag, digest, files: new Set() };
       pin.files.add(path);
       pins.set(key, pin);
     }
@@ -107,45 +102,28 @@ async function request(url, { headers = {}, method = "GET" } = {}) {
   return response;
 }
 
-let lastEcr = 0;
-async function ecrRequest(url, options) {
-  const wait = lastEcr + ECR_SPACING_MS - Date.now();
-  if (wait > 0) await sleep(wait);
-  try {
-    return await request(url, options);
-  } finally {
-    lastEcr = Date.now();
-  }
-}
-
-async function mirrorDigest({ registry, repository, tag }) {
-  const headers = { accept: INDEX_TYPES };
-  let response;
-  if (registry === "mirror.gcr.io") {
-    response = await request(`https://mirror.gcr.io/v2/${repository}/manifests/${tag}`, { headers, method: "HEAD" });
-  } else {
-    const scope = encodeURIComponent(`repository:docker/library/${repository}:pull`);
-    const { token } = await (await ecrRequest(`https://public.ecr.aws/token/?scope=${scope}&service=public.ecr.aws`)).json();
-    headers.authorization = `Bearer ${token}`;
-    response = await ecrRequest(`https://public.ecr.aws/v2/docker/library/${repository}/manifests/${tag}`, { headers, method: "HEAD" });
-  }
+async function mirrorDigest({ repository, tag }) {
+  const response = await request(`https://mirror.gcr.io/v2/${repository}/manifests/${tag}`, {
+    headers: { accept: INDEX_TYPES },
+    method: "HEAD",
+  });
   const digest = response.headers.get("docker-content-digest");
-  if (!digest) throw new Error(`${registry} returned no digest for ${repository}:${tag}`);
+  if (!digest) throw new Error(`mirror.gcr.io returned no digest for ${repository}:${tag}`);
   return digest;
 }
 
-async function hubTag({ hub, tag }) {
-  const data = await (await request(`https://hub.docker.com/v2/repositories/${hub}/tags/${encodeURIComponent(tag)}`)).json();
+async function hubTag({ repository, tag }) {
+  const data = await (await request(`https://hub.docker.com/v2/repositories/${repository}/tags/${encodeURIComponent(tag)}`)).json();
   const pushed = Date.parse(data.tag_last_pushed ?? "");
   if (typeof data.digest !== "string" || Number.isNaN(pushed)) throw new Error("Docker Hub returned no digest or push time");
   return { hubDigest: data.digest, hubPushed: pushed };
 }
 
-async function hubCandidates({ hub, tag }) {
+async function hubCandidates({ repository, tag }) {
   const match = VERSION.exec(tag);
   if (!match) return [];
   const name = encodeURIComponent(`${match[1]}${match[2].split(".")[0]}.`);
-  const data = await (await request(`https://hub.docker.com/v2/repositories/${hub}/tags?page_size=100&ordering=last_updated&name=${name}`)).json();
+  const data = await (await request(`https://hub.docker.com/v2/repositories/${repository}/tags?page_size=100&ordering=last_updated&name=${name}`)).json();
   return data.results
     .filter((row) => row.tag_last_pushed)
     .map((row) => ({ name: row.name, pushed: Date.parse(row.tag_last_pushed) }));
@@ -154,7 +132,10 @@ async function hubCandidates({ hub, tag }) {
 function trackedFiles() {
   let out;
   try {
-    out = execFileSync("git", ["grep", "-lE", "(public\\.ecr\\.aws/docker/library|mirror\\.gcr\\.io)/[a-z0-9._/-]+:[A-Za-z0-9_.-]+@sha256:", "--", ":!*.md"], { encoding: "utf8" });
+    out = execFileSync("git", [
+      "grep", "-lE", "(public\\.ecr\\.aws/docker/library|mirror\\.gcr\\.io)/[a-z0-9._/-]+",
+      "--", ":!*.md", ":!scripts/image-pins.test.mjs",
+    ], { encoding: "utf8" });
   } catch (error) {
     if (error.status === 1) return [];
     throw error;
