@@ -38,7 +38,7 @@ updates:
     cooldown:
       default-days: 1
     ignore:
-      - dependency-name: docker/library/postgres
+      - dependency-name: library/postgres
         update-types: ["version-update:semver-major"]
   - package-ecosystem: terraform
     directory: /terraform

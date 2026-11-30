@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { findPins, newerTags, verdict, WAIT_MS } from "./image-pins.mjs";
+import { findPins, newerTags, requireComposePostgres18, verdict, WAIT_MS } from "./image-pins.mjs";
 
 const NOW = Date.parse("2026-10-11T12:00:00Z");
 const OLD = NOW - WAIT_MS;
@@ -31,6 +31,15 @@ test("a rate-limited Amazon image fails even with a pinned digest", () => {
     () => findPins([["compose.yaml", `image: public.ecr.aws/docker/library/postgres:18-alpine@${PINNED}`]]),
     /compose.yaml uses Amazon's rate-limited Docker Hub copy/,
   );
+});
+
+test("Compose keeps its digest-pinned database on PostgreSQL 18", () => {
+  const composePins = (tag) => findPins([[
+    "compose.yaml", `image: mirror.gcr.io/library/postgres:${tag}@${PINNED}`,
+  ]]);
+  assert.doesNotThrow(() => requireComposePostgres18(composePins("18.7-alpine")));
+  assert.throws(() => requireComposePostgres18(composePins("19.0-alpine")), /must pin a PostgreSQL 18 image/);
+  assert.throws(() => requireComposePostgres18(new Map()), /must pin a PostgreSQL 18 image/);
 });
 
 test("newer releases keep the variant, component count and major version", () => {
