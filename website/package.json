@@ -11,9 +11,9 @@
   },
   "devDependencies": {
     "@apidevtools/swagger-parser": "13.1.0",
-    "@storybook/html-vite": "10.6.9",
-    "marked": "18.3.0",
-    "storybook": "10.6.9",
-    "vite": "8.4.0"
+    "@storybook/html-vite": "11.0.3",
+    "marked": "18.4.0",
+    "storybook": "11.0.3",
+    "vite": "8.4.1"
   }
 }
