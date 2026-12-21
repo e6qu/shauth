@@ -198,6 +198,12 @@ try {
   await remotePage.goto("http://gateway-integration.localhost:5556/");
   await remotePage.waitForURL("http://gateway-integration.localhost:5556/");
   await assertSession(remoteContext, "http://gateway-integration.localhost:5556", 200);
+  await remotePage.evaluate(() => {
+    const channel = new WebSocket(`ws://${location.host}/session-socket`);
+    channel.addEventListener("message", (event) => { window.gatewaySocketMessage = event.data; });
+    channel.addEventListener("close", () => { window.gatewaySocketClosed = true; });
+  });
+  await remotePage.waitForFunction(() => window.gatewaySocketMessage === "admin", undefined, { timeout: 10_000 });
   const remoteProviderSessionID = queryGateway(primaryDatabase, `SELECT provider_session_id FROM oidc_gateway_sessions WHERE client_id='gateway-integration' AND provider_session_id<>'${providerSessionID}' AND revoked_at IS NULL ORDER BY created_at DESC LIMIT 1`);
   assert.ok(remoteProviderSessionID, "the second browser did not receive an independent Ory Hydra login session");
 
@@ -248,6 +254,7 @@ try {
   assert.equal(queryShauth(`SELECT count(*) FROM sessions WHERE user_id='${session.subject}'::uuid AND revoked_at IS NULL`), "0", "provider logout must revoke every Shauth browser session for the user");
   assert.equal(queryShauth(`SELECT count(*) FROM hydra_login_sessions h JOIN sessions s ON s.id=h.browser_session_id WHERE s.user_id='${session.subject}'::uuid AND s.revoked_at IS NULL`), "0", "provider logout must leave no Ory Hydra login session correlated with a live Shauth session");
   await waitForSessionStatus(remoteContext, "http://gateway-integration.localhost:5556", 401);
+  await remotePage.waitForFunction(() => window.gatewaySocketClosed === true, undefined, { timeout: 10_000 });
   await remotePage.goto(`${issuer}/apps`);
   await remotePage.waitForURL((url) => url.origin === issuer && url.pathname === "/login");
   await remoteContext.close();
@@ -671,6 +678,25 @@ async function createUpstream(port, title, releaseRevision) {
       "x-frame-options": "SAMEORIGIN",
     });
     response.end(`<!doctype html><html lang=en><title>${escapedTitle}</title><h1>${escapedTitle}</h1><details><summary data-shauth-user="${escapeHTML(username)}">${escapeHTML(username)}</summary><form method=post action=/auth/logout><button data-shauth-sign-out>Sign out</button></form></details><dl><dt>Username</dt><dd data-testid=validation-username>${escapeHTML(username)}</dd><dt>Email</dt><dd data-testid=validation-email>${escapeHTML(email)}</dd><dt>Role</dt><dd data-testid=validation-role>${escapeHTML(role)}</dd><dt>Release</dt><dd data-testid=validation-release>${escapedReleaseRevision}</dd></dl></html>`);
+  });
+  server.on("upgrade", (request, socket) => {
+    const key = request.headers["sec-websocket-key"];
+    const username = request.headers["x-forwarded-preferred-username"];
+    if (request.url !== "/session-socket" || typeof key !== "string" || typeof username !== "string") {
+      socket.end("HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n");
+      return;
+    }
+    const identity = Buffer.from(username);
+    if (identity.length > 125) {
+      socket.end("HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n");
+      return;
+    }
+    const accept = createHash("sha1").update(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").digest("base64");
+    socket.setTimeout(45_000, () => socket.destroy());
+    socket.on("end", () => socket.end());
+    socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
+    socket.write(Buffer.concat([Buffer.from([0x81, identity.length]), identity]));
+    socket.resume();
   });
   await new Promise((resolve, reject) => {
     server.once("error", reject);

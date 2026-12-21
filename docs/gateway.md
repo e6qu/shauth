@@ -22,6 +22,8 @@ verified identity in headers.
   - `X-Forwarded-Role`
 - Removes any client-supplied copy of those headers, in any spelling, and the
   inbound `Authorization` header.
+- Rechecks the PostgreSQL session every two seconds on upgraded WebSockets.
+  Logout, expiry, or a failed session lookup closes the connection.
 - Leaves the upstream application's own Content Security Policy and
   `X-Frame-Options` in place. Gateway-owned `/auth/` pages deny framing,
   except the front-channel logout page, which only the issuer may frame.

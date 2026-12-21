@@ -555,7 +555,7 @@ func validLogoutEvent(events map[string]json.RawMessage) bool {
 
 func (server *Server) requireSession(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
-		session, _, err := server.currentSession(request)
+		session, browserToken, err := server.currentSession(request)
 		if err != nil && !errors.Is(err, errNoSession) {
 			// The session store could not be read. The cookie may be
 			// perfectly valid, so it is kept and the request refused,
@@ -577,8 +577,39 @@ func (server *Server) requireSession(next http.Handler) http.Handler {
 			http.Error(response, "Authentication required", http.StatusUnauthorized)
 			return
 		}
-		next.ServeHTTP(response, request.WithContext(context.WithValue(request.Context(), identityContextKey, session)))
+		ctx := context.WithValue(request.Context(), identityContextKey, session)
+		if strings.EqualFold(request.Header.Get("Upgrade"), "websocket") {
+			// The reverse proxy closes its upgraded connection when this context ends.
+			// Recheck the persisted session because a socket carries no new HTTP requests.
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithDeadline(ctx, session.ExpiresAt)
+			defer cancel()
+			go server.watchWebSocketSession(ctx, browserToken, cancel)
+		}
+		next.ServeHTTP(response, request.WithContext(ctx))
 	})
+}
+
+func (server *Server) watchWebSocketSession(ctx context.Context, browserToken []byte, cancel context.CancelFunc) {
+	ticker := time.NewTicker(2 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			lookup, stop := context.WithTimeout(ctx, time.Second)
+			_, err := server.store.Find(lookup, browserToken, server.now())
+			stop()
+			if err != nil {
+				if !errors.Is(err, ErrSessionNotFound) && ctx.Err() == nil {
+					observe.Errorf("OIDC gateway could not recheck its WebSocket session: %v", err)
+				}
+				cancel()
+				return
+			}
+		}
+	}
 }
 
 // errNoSession reports that the request carries no live session for this
