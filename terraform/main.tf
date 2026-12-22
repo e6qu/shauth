@@ -68,6 +68,8 @@ locals {
     { name = "URLS_SELF_ISSUER", value = local.public_url },
     { name = "URLS_LOGIN", value = "${local.public_url}/oauth/login" },
     { name = "URLS_CONSENT", value = "${local.public_url}/oauth/consent" },
+    { name = "URLS_DEVICE_VERIFICATION", value = "${local.public_url}/oauth/device" },
+    { name = "URLS_DEVICE_SUCCESS", value = "${local.public_url}/oauth/device/complete" },
     { name = "URLS_LOGOUT", value = "${local.public_url}/oauth/logout" },
     { name = "URLS_POST_LOGOUT_REDIRECT", value = "${local.public_url}/signed-out" },
     { name = "URLS_ERROR", value = "${local.public_url}/oauth/error" },

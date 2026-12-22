@@ -545,6 +545,9 @@ func (s *Server) isBootstrapSlug(slug string) bool {
 }
 
 func (s *Server) isBootstrapClient(clientID string) bool {
+	if _, ok := s.nativeClient(clientID); ok {
+		return true
+	}
 	for _, app := range s.config.BootstrapApps {
 		if app.OIDCClientID == clientID {
 			return true

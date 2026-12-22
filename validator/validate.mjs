@@ -182,17 +182,36 @@ async function establishWitnessSession(context, providerTrace) {
   return witnessPage;
 }
 
+async function openRevokedSession(context, registration) {
+  // A formerly signed-in tab can navigate itself when its SPA learns it was
+  // signed out. A fresh tab uses the same browser session without competing
+  // with that navigation for the validation request.
+  const deadline = Date.now() + 30_000;
+  do {
+    const probe = await context.newPage();
+    let signedOut = false;
+    try {
+      await probe.goto(registration.validation_url, {
+        waitUntil: "domcontentloaded",
+        timeout: Math.max(1, deadline - Date.now()),
+      });
+      if (probe.url() === registration.signed_out_url) {
+        await signInControl(probe).waitFor({ state: "visible", timeout: 30_000 });
+        signedOut = true;
+        return probe;
+      }
+    } finally {
+      if (!signedOut) await probe.close();
+    }
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  } while (Date.now() < deadline);
+  throw new Error(`${registration.app_slug} session remained authenticated after global logout`);
+}
+
 async function assertWitnessRevoked(witnessPage) {
   validationStage = `verify ${job.witness.app_slug} witness revocation`;
-  for (let attempt = 0; attempt < 120; attempt += 1) {
-    await witnessPage.goto(job.witness.validation_url, { waitUntil: "domcontentloaded" });
-    if (witnessPage.url() === job.witness.signed_out_url) {
-      await signInControl(witnessPage).waitFor({ state: "visible", timeout: 30_000 });
-      return;
-    }
-    await witnessPage.waitForTimeout(250);
-  }
-  throw new Error(`${job.witness.app_slug} witness session remained authenticated after global logout`);
+  const signedOutPage = await openRevokedSession(witnessPage.context(), job.witness);
+  await signedOutPage.close();
 }
 
 async function observeBrowserRedirect(context, rawURL) {
@@ -284,13 +303,9 @@ async function assertAppSignedInAndGlobalLogout(page, context, providerTrace) {
   await providerLogoutPage.close();
 
   validationStage = `verify Shauth provider logout revoked ${job.app_slug}`;
-  for (let attempt = 0; attempt < 120; attempt += 1) {
-    await page.goto(job.validation_url, { waitUntil: "domcontentloaded" });
-    if (page.url() === job.signed_out_url) break;
-    await page.waitForTimeout(250);
-  }
-  if (page.url() !== job.signed_out_url) throw new Error(`${job.app_slug} remained authenticated after Shauth provider logout`);
-  await signInControl(page).waitFor({ state: "visible", timeout: 30_000 });
+  const signedOutPage = await openRevokedSession(context, job);
+  await page.close();
+  page = signedOutPage;
   await page.reload({ waitUntil: "domcontentloaded" });
   await signInControl(page).waitFor({ state: "visible", timeout: 30_000 });
   await assertWitnessRevoked(providerLogoutWitnessPage);
