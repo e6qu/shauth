@@ -3,6 +3,7 @@
 An application, or relying party, signs people in through Shauth with standard
 OIDC. To appear in Shauth's app catalog it must also publish a few pages that
 let Shauth prove sign-in and global logout work.
+[Implemented standards](architecture.md#implemented-standards) · [Sign-in sequence](architecture.md#sign-in-sequence) · [Sign-out sequence](architecture.md#sign-out-sequence)
 
 Every coordinate below must use the application's own origin (one scheme, host
 and port). Use HTTPS in production.

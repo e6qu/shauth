@@ -166,6 +166,9 @@ The workflow verifies each pushed manifest. Nothing is ever published as
 
 Deploy by tag or by digest. The Hydra binary, the Shauth binaries and both sets
 of migrations come from the same image, so nothing is built at deploy time.
+That image includes `/shauth`, `/shauth-migrate`, `/shauth-gateway`,
+`/shauth-healthcheck`, and the [patched Ory Hydra binary](../third_party/hydra-v26.2.0/README.md).
+The validator has its own image and runs Chromium checks against registered apps.
 
 **Retention.** After each publish, the workflow keeps:
 

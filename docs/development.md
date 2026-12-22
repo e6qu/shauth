@@ -65,6 +65,18 @@ identity provider or of HTTP responses; see [AGENTS.md](../AGENTS.md).
 Every job sets `timeout-minutes` of 15 or less, and
 `scripts/check-workflow-timeouts.sh` enforces it.
 
+### Dependency release policy
+
+Dependency updates wait 24 hours after their registry release timestamp.
+Dependabot applies a one-day cooldown and groups eligible updates in weekly
+pull requests. CI checks changed Go modules, npm lock entries, Terraform
+providers, GitHub Actions, and official image selections with
+`node scripts/check-dependency-age.mjs origin/main`. The check includes
+security updates and requires registry timestamps. Go uses the public module
+proxy's version timestamp. Keep immutable pins and checksum verification.
+The Compose PostgreSQL image stays on major version 18, and CI requires its
+digest pin.
+
 ### Image pins
 
 Docker Hub images use Google's mirror (`mirror.gcr.io`) with an explicit tag and

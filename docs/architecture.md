@@ -1,30 +1,72 @@
 # Architecture
 
+## Architecture diagram
+
+```mermaid
+flowchart LR
+    Browser[Browser] --> App[Registered web application]
+    Browser --> Shauth[Shauth public HTTPS issuer]
+    App --> Shauth
+    Native[Native application or CLI] --> Shauth
+    Shauth <-->|Upstream sign-in| Provider[GitHub or Microsoft Entra ID]
+    Shauth -->|Proxied OAuth and OIDC requests| Hydra[Ory Hydra]
+    Shauth -->|Private admin API| Hydra
+    Hydra -->|Token hook| Shauth
+    Shauth --> IdentityDB[(PostgreSQL identity database)]
+    Hydra --> OAuthDB[(PostgreSQL OAuth database)]
 ```
-browser ──HTTPS──▶ Shauth ──▶ PostgreSQL (accounts, sessions, audit)
-                     │
-                     ├──▶ Ory Hydra admin API (private)
-                     └──▶ Ory Hydra public API, served at Shauth's origin
-                              └──▶ PostgreSQL (Hydra's own database)
+
+Shauth is the public HTTPS entry point. It serves Hydra's discovery,
+authorization, token, revocation, and UserInfo (`/userinfo`) endpoints from
+the same origin.
+Hydra's private admin API handles login, consent, and logout decisions from
+Shauth. Hydra calls Shauth's token hook before issuing a token.
+[Application integration](integrating-apps.md)
+
+## Implemented standards
+
+| Standard | Shauth support |
+| --- | --- |
+| [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html) and [Discovery 1.0](https://openid.net/specs/openid-connect-discovery-1_0.html) | Authorization code sign-in, ID tokens, UserInfo, published signing keys, and issuer metadata at `/.well-known/openid-configuration`. |
+| [OAuth 2.0](https://www.rfc-editor.org/rfc/rfc6749.html), [PKCE](https://www.rfc-editor.org/rfc/rfc7636.html), and [OAuth for Native Apps](https://www.rfc-editor.org/rfc/rfc8252.html) | Hydra handles grants and token exchange. Native clients can use an external browser with S256 PKCE and a registered loopback callback. |
+| [OAuth 2.0 Device Authorization Grant](https://www.rfc-editor.org/rfc/rfc8628.html) | A native client displays a user code. The user signs in and approves it in Shauth while the client polls Hydra for tokens. |
+| [OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662.html) and [Token Revocation](https://www.rfc-editor.org/rfc/rfc7009.html) | Registered resource servers can check native-client access tokens at `/oauth2/introspect`. Hydra handles revocation through `/oauth2/revoke`. |
+| [OIDC RP-Initiated Logout](https://openid.net/specs/openid-connect-rpinitiated-1_0.html), [Front-Channel Logout](https://openid.net/specs/openid-connect-frontchannel-1_0.html), and [Back-Channel Logout](https://openid.net/specs/openid-connect-backchannel-1_0.html) | An application can start sign-out. Shauth and Hydra end correlated sessions and notify registered logout endpoints. |
+
+## Sign-in sequence
+
+```mermaid
+sequenceDiagram
+    participant B as Browser
+    participant A as Registered web application
+    participant S as Shauth HTTPS issuer
+    participant H as Ory Hydra
+    B->>A: Open the application
+    A-->>B: Redirect with authorization request and PKCE challenge
+    B->>S: GET /oauth2/auth
+    S->>H: Forward authorization request
+    H-->>B: Redirect to Shauth with login challenge
+    B->>S: Open the Shauth login handler
+    alt Active Shauth session can be reused
+        S->>S: Verify the browser session
+    else Sign-in is required
+        B->>S: Sign in with an upstream provider or local password
+    end
+    S->>H: Accept the login challenge
+    H-->>B: Redirect to Shauth with consent challenge
+    B->>S: Open the Shauth consent handler
+    S->>H: Accept trusted or approved consent
+    H-->>B: Redirect to the registered callback with a code
+    B->>A: Deliver the code
+    A->>S: Exchange the code and PKCE verifier
+    S->>H: Forward the token request
+    H->>S: Check account and session through the token hook
+    H-->>S: Return tokens
+    S-->>A: Deliver the token response
 ```
 
-Shauth is the only public entry point. It proxies Hydra's public OIDC
-endpoints (`/.well-known/*`, `/oauth2/*`, `/userinfo`), so the issuer is
-Shauth's public URL. Hydra's admin API is never published. Hydra asks Shauth
-for every login, consent and logout decision, and calls Shauth's token hook
-before it issues any token.
-
-## Signing in
-
-1. An application sends the browser to `/oauth2/auth` (authorization code flow
-   with PKCE).
-2. Hydra hands the login challenge to Shauth. If the browser already has a
-   Shauth session, Shauth accepts the challenge without asking again; this is
-   the single sign-on.
-3. Otherwise the person signs in with GitHub, Entra ID or a local password.
-4. Applications registered in Shauth's catalog are trusted and skip consent.
-   Any other client gets a consent page that lists each requested permission
-   in plain words. Denying it returns `access_denied`.
+Catalog apps receive trusted consent. Other clients show the requested
+permissions and receive `access_denied` if the user declines.
 
 **Upstream providers**
 
@@ -102,10 +144,11 @@ cannot answer, Hydra issues nothing.
 - Client-credentials tokens, which act for the client rather than a person,
   pass unchanged.
 
-**JWT access tokens.** Relying parties verify access tokens against Hydra's
-published keys without calling back. So an issued token stays valid until it
-expires, even after a revocation. An application that must react sooner
-listens for back-channel logout, which every revocation sends.
+**Access token checks.** Web applications can verify JWTs against Hydra's
+published keys. A signature can still verify after a session is revoked, so
+applications that need to react immediately subscribe to back-channel logout.
+APIs configured for native clients use [token introspection](integrating-apps.md#native-oauth-clients)
+to check that the token belongs to their audience and its Shauth session is active.
 
 **GitHub roles.** A role that depends on GitHub membership is re-checked at the
 next GitHub sign-in. Shauth does not keep the person's GitHub token.
@@ -137,6 +180,34 @@ bridge (`/auth/shauth/logout/complete` on the app's origin). The bridge passes
 back to Shauth's one-time `/oauth/logout/complete`, which redirects to the
 app's registered signed-out page. A logout that cannot reach Hydra is recorded
 and retried. `GET /api/v1/logout-grants` lists outstanding ones.
+
+### Sign-out sequence
+
+```mermaid
+sequenceDiagram
+    participant B as Browser
+    participant A as Application that started sign-out
+    participant S as Shauth HTTPS issuer
+    participant H as Ory Hydra
+    participant R as Registered applications
+    A-->>B: Redirect to the issuer's end-session endpoint
+    B->>S: GET /oauth2/sessions/logout
+    S->>H: Forward the end-session request
+    H-->>B: Redirect with the validated logout challenge
+    B->>S: Open the Shauth logout handler
+    S->>S: End the Shauth browser session
+    S->>H: Accept logout for the correlated session
+    H-->>R: Send signed back-channel logout when registered
+    opt Front-channel logout is registered
+        H-->>B: Deliver browser logout requests
+        B->>R: Clear the corresponding application sessions
+    end
+    B->>A: Open the registered logout bridge
+    A-->>B: Redirect to Shauth's one-time completion endpoint
+    B->>S: Complete logout
+    S->>H: Finalize the correlated login and consent revocation
+    S-->>B: Redirect to the application's signed-out page
+```
 
 ## One implementation per operation
 
