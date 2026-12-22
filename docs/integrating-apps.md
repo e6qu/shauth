@@ -33,6 +33,35 @@ The application then:
 Claims: `sub`, `preferred_username`, `email`, `email_verified`, `role`
 (`admin` or `developer`).
 
+### Native OAuth clients
+
+Configure public clients such as a CLI through the runtime-only
+`SHAUTH_NATIVE_OAUTH_CLIENTS_JSON` setting. Each entry has these fields.
+
+| Field | Value |
+|---|---|
+| `client_id`, `name` | Public identifier and consent-screen name |
+| `redirect_uri` | Exact loopback HTTP callback with an IP address, port and path |
+| `audience` | HTTPS origin of the API that can accept the access token |
+| `scopes` | Application-specific resource permissions |
+| `introspection_secret` | At least 32 characters, injected into Shauth and the protected API only |
+
+Shauth registers the application as a public OAuth client, outside the browser
+catalog. Native clients use the issuer's discovery document and request
+`openid`, `offline_access` and the required resource scope, with the
+registered origin as the audience. Use the authorization code grant with
+S256 PKCE in an external browser, or the RFC 8628 device authorization flow
+with the advertised device authorization endpoint. Keep refresh credentials
+separate from editable client configuration.
+
+The protected resource calls `POST /oauth2/introspect` using HTTP Basic
+authentication. The username is the registered public client ID and the
+password is the resource's introspection secret. Submit the access token in a
+form-encoded `token` field. Shauth checks the matching client and audience
+with Ory Hydra and confirms that the associated Shauth login session is still
+active. A token issued to another resource, or revoked by global logout,
+returns `active: false`.
+
 ## 2. Handle logout
 
 **Signing out.** Clear the local session, then send the browser to:

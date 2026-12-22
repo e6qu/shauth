@@ -51,7 +51,7 @@ func (s *Server) hydraTokenHook(w http.ResponseWriter, r *http.Request) {
 	}
 	// A client-credentials token acts for the client, not a person, so
 	// there is no account to read again. The only grants that carry a
-	// person are the authorization-code exchange and its refreshes; any
+	// person are the authorization-code and device-code exchanges and their refreshes; any
 	// other grant (a JWT bearer assertion, say) is not one Shauth issues
 	// for people, and is refused rather than stamped with an account.
 	switch tokenHookGrant(request.Request.GrantTypes) {
@@ -60,7 +60,7 @@ func (s *Server) hydraTokenHook(w http.ResponseWriter, r *http.Request) {
 		return
 	case "account":
 	default:
-		writeAdminAPIError(w, http.StatusForbidden, "Shauth issues account tokens only through the authorization code grant")
+		writeAdminAPIError(w, http.StatusForbidden, "Shauth issues account tokens only through authorization code and device authorization grants")
 		return
 	}
 	subject := request.Session.IDToken.Claims.Subject
@@ -114,6 +114,7 @@ func (s *Server) hydraTokenHook(w http.ResponseWriter, r *http.Request) {
 		idToken = map[string]any{}
 	}
 	maps.Copy(accessToken, claims)
+	accessToken["sid"] = sid
 	maps.Copy(idToken, claims)
 	writeAdminAPIJSON(w, http.StatusOK, map[string]any{
 		"session": map[string]any{"access_token": accessToken, "id_token": idToken},
@@ -121,14 +122,14 @@ func (s *Server) hydraTokenHook(w http.ResponseWriter, r *http.Request) {
 }
 
 // tokenHookGrant classifies the grant Hydra is issuing tokens for:
-// "account" for the authorization-code exchange and its refreshes,
+// "account" for authorization-code and device-code exchanges and their refreshes,
 // "client_credentials" for a client acting for itself, and "" otherwise.
 func tokenHookGrant(grants []string) string {
 	if len(grants) == 0 {
 		return ""
 	}
 	for _, grant := range grants {
-		if grant != "authorization_code" && grant != "refresh_token" {
+		if grant != "authorization_code" && grant != deviceGrant && grant != "refresh_token" {
 			if len(grants) == 1 && grant == "client_credentials" {
 				return "client_credentials"
 			}

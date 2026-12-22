@@ -41,6 +41,7 @@ type Config struct {
 	SESRegion                string
 	InvitationEmailFrom      string
 	BootstrapApps            []BootstrapApp
+	NativeOAuthClients       []NativeOAuthClient
 	MonitoringSources        []monitoring.Source
 	ValidatorToken           string
 	ValidationStatusToken    string
@@ -162,6 +163,26 @@ func Load(getenv func(string) string) (Config, error) {
 			return Config{}, fmt.Errorf("SHAUTH_BOOTSTRAP_APPS_JSON must be valid JSON: %w", err)
 		}
 	}
+	if raw := getenv("SHAUTH_NATIVE_OAUTH_CLIENTS_JSON"); raw != "" {
+		decoder := json.NewDecoder(strings.NewReader(raw))
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&config.NativeOAuthClients); err != nil || !json.Valid([]byte(raw)) {
+			return Config{}, fmt.Errorf("SHAUTH_NATIVE_OAUTH_CLIENTS_JSON must be a valid native client list")
+		}
+		clientIDs := make(map[string]bool)
+		for _, app := range config.BootstrapApps {
+			clientIDs[app.OIDCClientID] = true
+		}
+		for _, client := range config.NativeOAuthClients {
+			if err := client.Validate(config.AllowInsecureCookies); err != nil {
+				return Config{}, fmt.Errorf("invalid native OAuth client: %w", err)
+			}
+			if clientIDs[client.ID] {
+				return Config{}, fmt.Errorf("native OAuth client %q conflicts with another client", client.ID)
+			}
+			clientIDs[client.ID] = true
+		}
+	}
 	if raw := getenv("SHAUTH_MONITORING_SOURCES_JSON"); raw != "" {
 		if err := json.Unmarshal([]byte(raw), &config.MonitoringSources); err != nil {
 			return Config{}, fmt.Errorf("SHAUTH_MONITORING_SOURCES_JSON must be valid JSON: %w", err)
@@ -180,6 +201,11 @@ func Load(getenv func(string) string) (Config, error) {
 		{"SHAUTH_ADMIN_API_READ_TOKEN", config.AdminAPIReadToken},
 		{"SHAUTH_ADMIN_API_WRITE_TOKEN", config.AdminAPIWriteToken},
 		{"SHAUTH_TOKEN_HOOK_TOKEN", config.TokenHookToken},
+	}
+	for _, client := range config.NativeOAuthClients {
+		bearerTokens = append(bearerTokens, struct{ name, value string }{
+			"native OAuth introspection secret for " + client.ID, client.IntrospectionSecret,
+		})
 	}
 	for index, token := range bearerTokens {
 		if token.value == "" {

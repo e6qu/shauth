@@ -357,6 +357,9 @@ func New(cfg config.Config, store *identity.Store) (*Server, error) {
 	if err := server.bootstrapApps(context.Background()); err != nil {
 		return nil, err
 	}
+	if err := server.bootstrapNativeClients(context.Background()); err != nil {
+		return nil, err
+	}
 	return server, nil
 }
 
@@ -491,6 +494,10 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("/.well-known/{path...}", s.hydraPublic)
 	mux.HandleFunc("GET /oauth2/sessions/logout", s.providerLogoutStart)
 	mux.HandleFunc("/oauth2/auth", s.providerAuthorize)
+	mux.HandleFunc("POST /oauth2/introspect", s.nativeIntrospect)
+	mux.HandleFunc("GET /oauth/device", s.deviceAuthorization)
+	mux.HandleFunc("POST /oauth/device", s.deviceAuthorizationPost)
+	mux.HandleFunc("GET /oauth/device/complete", s.deviceAuthorizationDone)
 	mux.Handle("/oauth2/{path...}", s.hydraPublic)
 	mux.Handle("/userinfo", s.hydraPublic)
 	mux.HandleFunc("GET /{$}", s.home)
@@ -1375,7 +1382,7 @@ func (s *Server) hydraConsent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if managed {
-		redirect, err := s.acceptHydraConsent(r.Context(), challenge, consent.Scopes, user)
+		redirect, err := s.acceptHydraConsent(r.Context(), challenge, consent, consent.Scopes, user)
 		if err != nil {
 			s.failPage(w, r, http.StatusBadGateway, "could not complete OAuth consent")
 			return
@@ -1500,7 +1507,7 @@ func (s *Server) hydraConsentAccept(w http.ResponseWriter, r *http.Request) {
 		s.failPage(w, r, http.StatusBadRequest, "No requested permission was granted. Return to the application and try again.")
 		return
 	}
-	redirect, err := s.acceptHydraConsent(r.Context(), challenge, scopes, user)
+	redirect, err := s.acceptHydraConsent(r.Context(), challenge, consent, scopes, user)
 	if err != nil {
 		s.failPage(w, r, http.StatusBadGateway, "could not complete OAuth consent")
 		return
@@ -1517,13 +1524,20 @@ func (s *Server) hydraConsentAccept(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, redirect, http.StatusFound)
 }
 
-func (s *Server) acceptHydraConsent(ctx context.Context, challenge string, scopes []string, user identity.User) (string, error) {
+func (s *Server) acceptHydraConsent(ctx context.Context, challenge string, consent hydraConsentRequest, scopes []string, user identity.User) (string, error) {
 	policy, err := s.store.SessionPolicy(ctx)
 	if err != nil {
 		return "", err
 	}
 	claims := oidcIdentityClaims(user)
-	return s.hydraAccept(ctx, "/admin/oauth2/auth/requests/consent/accept", challenge, map[string]any{"grant_scope": scopes, "remember": true, "remember_for": int64(policy.OIDCSessionLifetime / time.Second), "session": map[string]any{"id_token": claims, "access_token": claims}})
+	payload := map[string]any{"grant_scope": scopes, "remember": true, "remember_for": int64(policy.OIDCSessionLifetime / time.Second), "session": map[string]any{"id_token": claims, "access_token": claims}}
+	if client, ok := s.nativeClient(consent.ClientID); ok {
+		if !slices.Equal(consent.Audience, []string{client.Audience}) {
+			return "", fmt.Errorf("native OAuth request does not match its registered resource audience")
+		}
+		payload["grant_access_token_audience"] = consent.Audience
+	}
+	return s.hydraAccept(ctx, "/admin/oauth2/auth/requests/consent/accept", challenge, payload)
 }
 
 func oidcIdentityClaims(user identity.User) map[string]any {
@@ -3724,16 +3738,18 @@ func (s *Server) revokeHydraSubjectSessions(ctx context.Context, subject string)
 }
 
 type hydraConsent struct {
-	RequestedScope []string `json:"requested_scope"`
-	LoginSessionID string   `json:"login_session_id"`
-	Subject        string   `json:"subject"`
-	Client         struct {
+	RequestedAudience []string `json:"requested_access_token_audience"`
+	RequestedScope    []string `json:"requested_scope"`
+	LoginSessionID    string   `json:"login_session_id"`
+	Subject           string   `json:"subject"`
+	Client            struct {
 		ID   string `json:"client_id"`
 		Name string `json:"client_name"`
 	} `json:"client"`
 }
 
 type hydraConsentRequest struct {
+	Audience       []string
 	ClientID       string
 	ClientName     string
 	Subject        string
@@ -3762,7 +3778,7 @@ func (s *Server) hydraConsentRequest(ctx context.Context, challenge string) (hyd
 	if consent.Client.ID == "" || len(consent.RequestedScope) == 0 {
 		return hydraConsentRequest{}, fmt.Errorf("Hydra consent request is missing a client or scopes")
 	}
-	return hydraConsentRequest{ClientID: consent.Client.ID, ClientName: consent.Client.Name, Subject: consent.Subject, Scopes: consent.RequestedScope, LoginSessionID: consent.LoginSessionID}, nil
+	return hydraConsentRequest{ClientID: consent.Client.ID, ClientName: consent.Client.Name, Subject: consent.Subject, Scopes: consent.RequestedScope, Audience: consent.RequestedAudience, LoginSessionID: consent.LoginSessionID}, nil
 }
 func (s *Server) monitoring(w http.ResponseWriter, r *http.Request) {
 	if !s.requireAdmin(w, r) {
@@ -4335,9 +4351,12 @@ func (s *Server) hydraAccept(ctx context.Context, path, challenge string, payloa
 	}
 	endpoint := s.config.HydraAdminURL.ResolveReference(&url.URL{Path: path})
 	q := endpoint.Query()
-	if strings.Contains(path, "login/") {
+	switch {
+	case path == deviceAccept:
+		q.Set("device_challenge", challenge)
+	case strings.Contains(path, "login/"):
 		q.Set("login_challenge", challenge)
-	} else {
+	default:
 		q.Set("consent_challenge", challenge)
 	}
 	endpoint.RawQuery = q.Encode()
