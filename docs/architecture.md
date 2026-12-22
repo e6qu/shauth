@@ -16,11 +16,12 @@ flowchart LR
     Hydra --> OAuthDB[(PostgreSQL OAuth database)]
 ```
 
-Shauth is the only public entry point. It proxies Hydra's public OIDC
-endpoints (`/.well-known/*`, `/oauth2/*`, `/userinfo`), so the issuer is
-Shauth's public URL. Hydra's admin API is never published. Hydra asks Shauth
-for every login, consent and logout decision, and calls Shauth's token hook
-before it issues any token. [Application integration](integrating-apps.md)
+Shauth is the public HTTPS entry point. It serves Hydra's discovery,
+authorization, token, revocation, and UserInfo (`/userinfo`) endpoints from
+the same origin.
+Hydra's private admin API handles login, consent, and logout decisions from
+Shauth. Hydra calls Shauth's token hook before issuing a token.
+[Application integration](integrating-apps.md)
 
 ## Implemented standards
 
@@ -143,10 +144,11 @@ cannot answer, Hydra issues nothing.
 - Client-credentials tokens, which act for the client rather than a person,
   pass unchanged.
 
-**JWT access tokens.** Relying parties verify access tokens against Hydra's
-published keys without calling back. So an issued token stays valid until it
-expires, even after a revocation. An application that must react sooner
-listens for back-channel logout, which every revocation sends.
+**Access token checks.** Web applications can verify JWTs against Hydra's
+published keys. A signature can still verify after a session is revoked, so
+applications that need to react immediately subscribe to back-channel logout.
+APIs configured for native clients use [token introspection](integrating-apps.md#native-oauth-clients)
+to check that the token belongs to their audience and its Shauth session is active.
 
 **GitHub roles.** A role that depends on GitHub membership is re-checked at the
 next GitHub sign-in. Shauth does not keep the person's GitHub token.
