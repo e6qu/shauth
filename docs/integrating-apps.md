@@ -51,7 +51,11 @@ catalog. Native clients use the issuer's discovery document and request
 `openid`, `offline_access` and the required resource scope, with the
 registered origin as the audience. Use the authorization code grant with
 S256 PKCE in an external browser, or the RFC 8628 device authorization flow
-with the advertised device authorization endpoint. Keep refresh credentials
+with the advertised device authorization endpoint. Configure Hydra's
+`URLS_DEVICE_VERIFICATION` as Shauth's `/oauth/device` page and
+`URLS_DEVICE_SUCCESS` as `/oauth/device/complete`. The user submits the code
+on the verification page and returns to the application after consent.
+Keep refresh credentials
 separate from editable client configuration.
 
 The protected resource calls `POST /oauth2/introspect` using HTTP Basic
