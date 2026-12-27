@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -185,6 +184,10 @@ func (store *Store) RevokeFrontchannelSession(ctx context.Context, sid string, n
 var ErrLogoutTokenReplayed = errors.New("logout token was already used")
 
 func (store *Store) RevokeProviderSession(ctx context.Context, sid, jti string, expiresAt, now time.Time) error {
+	return store.recordProviderLogout(ctx, sid, jti, expiresAt, now, false)
+}
+
+func (store *Store) recordProviderLogout(ctx context.Context, sid, jti string, expiresAt, now time.Time, queueDelivery bool) error {
 	tx, err := store.pool.Begin(ctx)
 	if err != nil {
 		return err
@@ -196,18 +199,56 @@ func (store *Store) RevokeProviderSession(ctx context.Context, sid, jti string, 
 	if err := deleteExpiredLogoutTokens(ctx, tx, store.clientID, now); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(ctx, `INSERT INTO oidc_gateway_logout_tokens(client_id,token_id,expires_at) VALUES ($1,$2,$3)`, store.clientID, jti, expiresAt.UTC()); err != nil {
-		var postgresError *pgconn.PgError
-		if errors.As(err, &postgresError) && postgresError.Code == "23505" {
+	inserted, err := tx.Exec(ctx, `INSERT INTO oidc_gateway_logout_tokens(client_id,token_id,expires_at,delivery_pending)
+		VALUES ($1,$2,$3,$4) ON CONFLICT (client_id,token_id) DO NOTHING`, store.clientID, jti, expiresAt.UTC(), queueDelivery)
+	if err != nil {
+		return fmt.Errorf("record logout token: %w", err)
+	}
+	if inserted.RowsAffected() == 0 {
+		if !queueDelivery {
 			return ErrLogoutTokenReplayed
 		}
-		return fmt.Errorf("record logout token: %w", err)
+		var pending bool
+		if err := tx.QueryRow(ctx, `SELECT delivery_pending FROM oidc_gateway_logout_tokens
+			WHERE client_id=$1 AND token_id=$2`, store.clientID, jti).Scan(&pending); err != nil {
+			return fmt.Errorf("read prior logout delivery: %w", err)
+		}
+		if !pending {
+			return ErrLogoutTokenReplayed
+		}
+		return tx.Commit(ctx)
 	}
 	if err := store.recordLogoutTombstone(ctx, tx, sid, now); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(ctx, `UPDATE oidc_gateway_sessions SET revoked_at=$4 WHERE client_id=$1 AND issuer=$2 AND provider_session_id=$3 AND revoked_at IS NULL`, store.clientID, store.issuer, sid, now.UTC()); err != nil {
 		return err
+	}
+	return tx.Commit(ctx)
+}
+
+// deliverProviderLogout serializes attempts without reopening the local session.
+func (store *Store) deliverProviderLogout(ctx context.Context, jti string, deliver func(context.Context) error) error {
+	tx, err := store.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	var pending bool
+	err = tx.QueryRow(ctx, `SELECT delivery_pending FROM oidc_gateway_logout_tokens
+		WHERE client_id=$1 AND token_id=$2 AND expires_at>now() FOR UPDATE`, store.clientID, jti).Scan(&pending)
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && !pending) {
+		return ErrLogoutTokenReplayed
+	}
+	if err != nil {
+		return fmt.Errorf("lock logout delivery: %w", err)
+	}
+	if err := deliver(ctx); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE oidc_gateway_logout_tokens SET delivery_pending=false
+		WHERE client_id=$1 AND token_id=$2`, store.clientID, jti); err != nil {
+		return fmt.Errorf("record upstream logout delivery: %w", err)
 	}
 	return tx.Commit(ctx)
 }
