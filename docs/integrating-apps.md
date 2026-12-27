@@ -64,8 +64,11 @@ separate from editable client configuration.
 For a client protecting one endpoint, configure a distinct client ID and
 introspection secret. The resource is the registered origin followed by
 `resource_path`. Send its full URL as the [RFC 8707](https://www.rfc-editor.org/rfc/rfc8707)
-`resource` parameter in the authorization request and token exchange.
-Shauth maps it to the registered Hydra audience. A different target, including
+`resource` parameter in the browser request to `GET /oauth2/auth` and the
+form-encoded code exchange at `POST /oauth2/token`. Include the same
+`client_id` and `redirect_uri` in both requests. Supply the S256 challenge
+in the browser and the matching `code_verifier` with the code exchange.
+Shauth maps the resource to the registered Hydra audience. A different target, including
 the bare origin, cannot obtain a token for the endpoint.
 
 The protected resource calls `POST /oauth2/introspect` using HTTP Basic
