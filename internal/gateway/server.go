@@ -75,6 +75,7 @@ type Server struct {
 	transactions       cipher.AEAD
 	proxy              *httputil.ReverseProxy
 	providerClient     *http.Client
+	backchannelClient  *http.Client
 	now                func() time.Time
 }
 
@@ -143,6 +144,19 @@ func New(ctx context.Context, config Config, pool *pgxpool.Pool) (*Server, error
 		observe.Errorf("OIDC gateway upstream %s failed: %v", request.URL.Path, err)
 		http.Error(response, "Upstream service unavailable", http.StatusBadGateway)
 	}
+	var backchannelClient *http.Client
+	if config.UpstreamBackchannelURL != nil {
+		backchannelClient = &http.Client{
+			Timeout: 5 * time.Second,
+			Transport: &http.Transport{
+				ForceAttemptHTTP2: true,
+				IdleConnTimeout:   30 * time.Second,
+			},
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		}
+	}
 	tokenEndpoint := provider.Endpoint()
 	tokenEndpoint.AuthStyle = oauth2.AuthStyleInParams
 	return &Server{
@@ -160,6 +174,7 @@ func New(ctx context.Context, config Config, pool *pgxpool.Pool) (*Server, error
 		transactions:       transactions,
 		proxy:              proxy,
 		providerClient:     providerClient,
+		backchannelClient:  backchannelClient,
 		now:                time.Now,
 	}, nil
 }
@@ -505,7 +520,8 @@ func (server *Server) backchannelLogout(response http.ResponseWriter, request *h
 		http.Error(response, "A single logout_token is required", http.StatusBadRequest)
 		return
 	}
-	verified, err := server.verifier.Verify(request.Context(), request.PostForm.Get("logout_token"))
+	logoutToken := request.PostForm.Get("logout_token")
+	verified, err := server.verifier.Verify(request.Context(), logoutToken)
 	if err != nil {
 		http.Error(response, "Invalid logout token", http.StatusBadRequest)
 		return
@@ -520,18 +536,48 @@ func (server *Server) backchannelLogout(response http.ResponseWriter, request *h
 		http.Error(response, "Invalid logout token event", http.StatusBadRequest)
 		return
 	}
-	if err := server.store.RevokeProviderSession(request.Context(), claims.ProviderSessionID, claims.TokenID, time.Unix(claims.ExpiresAt, 0), server.now()); err != nil {
+	ctx := request.Context()
+	expiresAt := time.Unix(claims.ExpiresAt, 0)
+	deliverUpstream := server.config.UpstreamBackchannelURL != nil
+	err = server.store.recordProviderLogout(ctx, claims.ProviderSessionID, claims.TokenID, expiresAt, server.now(), deliverUpstream)
+	if err == nil && deliverUpstream {
+		deliveryContext, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+		err = server.store.deliverProviderLogout(deliveryContext, claims.TokenID, func(ctx context.Context) error {
+			return server.forwardProviderLogout(ctx, logoutToken)
+		})
+	}
+	if err != nil {
 		// A replayed token is the provider's error; failing to record a
 		// valid one is ours, and the provider should see a server error.
 		if errors.Is(err, ErrLogoutTokenReplayed) {
 			http.Error(response, "Logout token was rejected", http.StatusBadRequest)
 			return
 		}
-		observe.Errorf("OIDC gateway could not record back-channel logout: %v", err)
-		http.Error(response, "Could not record logout", http.StatusInternalServerError)
+		observe.Errorf("OIDC gateway could not complete back-channel logout: %v", err)
+		http.Error(response, "Could not complete logout", http.StatusInternalServerError)
 		return
 	}
 	response.WriteHeader(http.StatusOK)
+}
+
+func (server *Server) forwardProviderLogout(ctx context.Context, token string) error {
+	form := url.Values{"logout_token": {token}}
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, server.config.UpstreamBackchannelURL.String(), strings.NewReader(form.Encode()))
+	if err != nil {
+		return err
+	}
+	request.Host = server.config.PublicURL.Host
+	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	response, err := server.backchannelClient.Do(request)
+	if err != nil {
+		return fmt.Errorf("deliver upstream logout: %w", err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
+		return fmt.Errorf("upstream logout returned HTTP %d", response.StatusCode)
+	}
+	return nil
 }
 
 // denyProxiedCaching stops authenticated upstream responses being retained by a

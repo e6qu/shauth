@@ -30,6 +30,22 @@ func TestLoadRequiresCompleteSecureCoordinates(t *testing.T) {
 		t.Fatalf("unexpected config: %#v", config)
 	}
 
+	base["OIDC_GATEWAY_UPSTREAM_BACKCHANNEL_PATH"] = "/oidc/backchannel-logout"
+	withBackchannel, err := Load(getenv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := withBackchannel.UpstreamBackchannelURL.String(); got != "http://127.0.0.1:7681/oidc/backchannel-logout" {
+		t.Fatalf("upstream back-channel URL = %q", got)
+	}
+	for _, path := range []string{"https://other.example.test/logout", "//other.example.test/logout", "/logout?target=other", "/%2fother.example.test/logout"} {
+		base["OIDC_GATEWAY_UPSTREAM_BACKCHANNEL_PATH"] = path
+		if _, err := Load(getenv); err == nil {
+			t.Fatalf("invalid upstream back-channel path %q was accepted", path)
+		}
+	}
+	delete(base, "OIDC_GATEWAY_UPSTREAM_BACKCHANNEL_PATH")
+
 	base["OIDC_GATEWAY_PUBLIC_URL"] = "http://console.example.test"
 	if _, err := Load(getenv); err == nil {
 		t.Fatal("insecure public URL was accepted")

@@ -17,18 +17,19 @@ import (
 var immutableApplicationRelease = regexp.MustCompile(`^(?:[0-9a-f]{12,64}|sha256:[0-9a-f]{64})$`)
 
 type Config struct {
-	Address         string
-	Issuer          *url.URL
-	ClientID        string
-	ClientSecret    string
-	PublicURL       *url.URL
-	UpstreamURL     *url.URL
-	PostLogoutURL   *url.URL
-	DatabaseURL     string
-	CookieSecret    string
-	SessionMaxAge   time.Duration
-	ReleaseRevision string
-	InsecureCookie  bool
+	Address                string
+	Issuer                 *url.URL
+	ClientID               string
+	ClientSecret           string
+	PublicURL              *url.URL
+	UpstreamURL            *url.URL
+	UpstreamBackchannelURL *url.URL
+	PostLogoutURL          *url.URL
+	DatabaseURL            string
+	CookieSecret           string
+	SessionMaxAge          time.Duration
+	ReleaseRevision        string
+	InsecureCookie         bool
 }
 
 func FromEnvironment() (Config, error) {
@@ -110,6 +111,15 @@ func Load(getenv func(string) string) (Config, error) {
 	}
 	if upstreamURL.Scheme != "http" && upstreamURL.Scheme != "https" {
 		return Config{}, fmt.Errorf("OIDC_GATEWAY_UPSTREAM_URL must use HTTP or HTTPS")
+	}
+	if value := strings.TrimSpace(getenv("OIDC_GATEWAY_UPSTREAM_BACKCHANNEL_PATH")); value != "" {
+		path, err := url.ParseRequestURI(value)
+		if err != nil || !strings.HasPrefix(value, "/") || strings.HasPrefix(value, "//") ||
+			path.IsAbs() || path.Host != "" || path.RawPath != "" || path.RawQuery != "" ||
+			path.ForceQuery || path.Fragment != "" || strings.Contains(path.Path, "\\") {
+			return Config{}, fmt.Errorf("OIDC_GATEWAY_UPSTREAM_BACKCHANNEL_PATH must be an absolute path without a query")
+		}
+		config.UpstreamBackchannelURL = upstreamURL.ResolveReference(path)
 	}
 	return config, nil
 }

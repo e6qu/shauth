@@ -54,6 +54,7 @@ gateway during a database outage, which fails closed.
 | `OIDC_GATEWAY_ISSUER` | yes | Shauth's public URL. |
 | `OIDC_GATEWAY_PUBLIC_URL` | yes | The application's public origin, with no path. |
 | `OIDC_GATEWAY_UPSTREAM_URL` | yes | Where authenticated requests go. |
+| `OIDC_GATEWAY_UPSTREAM_BACKCHANNEL_PATH` | no | A private path at the upstream origin for a service that also keeps an OIDC session. |
 | `OIDC_GATEWAY_POST_LOGOUT_URL` | yes | Exactly `<public URL>/auth/shauth/logout/complete`. |
 | `OIDC_GATEWAY_CLIENT_ID`, `OIDC_GATEWAY_CLIENT_SECRET` | yes | The application's Shauth client. The secret must be at least 32 characters. |
 | `OIDC_GATEWAY_COOKIE_SECRET` | yes | At least 32 characters. |
@@ -62,6 +63,14 @@ gateway during a database outage, which fails closed.
 | `OIDC_GATEWAY_LISTEN_ADDRESS` | no | Default `:4180`. |
 | `OIDC_GATEWAY_SESSION_MAX_AGE` | no | `5m` to `720h`. Default `8h`. |
 | `OIDC_GATEWAY_ALLOW_INSECURE_COOKIE` | no | `true` allows plain HTTP, and only for loopback URLs. |
+
+Use the same issuer, confidential client and logout bridge for both layers. The
+upstream also registers its own callback. Configure the provider's back-channel
+URL to the gateway and keep the upstream's handler private. On a valid logout
+the gateway revokes its session in PostgreSQL before it sends the original,
+signed token to the upstream. A failed delivery can be retried with that token
+until it expires. Once delivery succeeds, the gateway rejects replays. The
+gateway stores delivery status and never stores the logout token itself.
 
 Register the client as described in
 [Integrating an application](integrating-apps.md). For a gateway app, use these
