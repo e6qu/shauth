@@ -122,6 +122,8 @@ unset SHAUTH_ADMIN_API_WRITE_TOKEN
 SHAUTH_ADMIN_API_WRITE_TOKEN=$(random_secret)
 unset SHAUTH_TOKEN_HOOK_TOKEN
 SHAUTH_TOKEN_HOOK_TOKEN=$(random_secret)
+native_secret=$(openssl rand -hex 32)
+native_clients=$(printf '[{"client_id":"test-endpoint","name":"Board editor","redirect_uri":"http://127.0.0.1:17659/callback","additional_redirect_uris":["http://localhost:17660/callback"],"audience":"https://boards.example.test","resource_path":"/api/mcp","scopes":["boards.edit"],"introspection_secret":"%s"}]' "$native_secret")
 
 # Keep the reusable validator queue and administration API credentials out of
 # the ambient process environment. Only Shauth and its callers receive them in
@@ -131,6 +133,7 @@ compose() {
     SHAUTH_VALIDATION_STATUS_TOKEN=$SHAUTH_VALIDATION_STATUS_TOKEN \
     SHAUTH_ADMIN_API_READ_TOKEN=$SHAUTH_ADMIN_API_READ_TOKEN \
     SHAUTH_ADMIN_API_WRITE_TOKEN=$SHAUTH_ADMIN_API_WRITE_TOKEN \
+    SHAUTH_NATIVE_OAUTH_CLIENTS_JSON=$native_clients \
     SHAUTH_TOKEN_HOOK_TOKEN=$SHAUTH_TOKEN_HOOK_TOKEN \
     timeout --kill-after=10 300 docker compose "$@"
 }
@@ -432,7 +435,7 @@ compose exec -T postgres psql -U shauth -d shauth -v ON_ERROR_STOP=1 \
   -c "UPDATE users SET email_verified=FALSE WHERE username='unverified-oidc'" >/dev/null
 [ "$(compose exec -T postgres psql -U shauth -d shauth -Atc "SELECT email_verified FROM users WHERE username='unverified-oidc'")" = f ]
 npm run test:browser
-node scripts/test-oauth-security.mjs
+SHAUTH_TEST_NATIVE_SECRET=$native_secret node scripts/test-oauth-security.mjs
 npm run test:oidc-unverified
 
 echo 'Starting the three-relying-party Shauth gateway matrix.'

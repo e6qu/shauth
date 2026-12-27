@@ -42,7 +42,9 @@ Configure public clients such as a CLI through the runtime-only
 | Field | Value |
 |---|---|
 | `client_id`, `name` | Public identifier and consent-screen name |
-| `redirect_uri` | Exact loopback HTTP callback with an IP address, port and path |
+| `redirect_uri` | Exact loopback HTTP callback with an IP address or localhost, port and path |
+| `additional_redirect_uris` | Optional list of up to 15 other exact loopback callbacks |
+| `resource_path` | Optional API endpoint path beginning with a slash |
 | `audience` | HTTPS origin of the API that can accept the access token |
 | `scopes` | Application-specific resource permissions |
 | `introspection_secret` | At least 32 characters, injected into Shauth and the protected API only |
@@ -58,6 +60,13 @@ with the advertised device authorization endpoint. Configure Hydra's
 on the verification page and returns to the application after consent.
 Keep refresh credentials
 separate from editable client configuration.
+
+For a client protecting one endpoint, configure a distinct client ID and
+introspection secret. The resource is the registered origin followed by
+`resource_path`. Send its full URL as the [RFC 8707](https://www.rfc-editor.org/rfc/rfc8707)
+`resource` parameter in the authorization request and token exchange.
+Shauth maps it to the registered Hydra audience. A different target, including
+the bare origin, cannot obtain a token for the endpoint.
 
 The protected resource calls `POST /oauth2/introspect` using HTTP Basic
 authentication. The username is the registered public client ID and the
