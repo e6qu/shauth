@@ -337,7 +337,7 @@ func New(cfg config.Config, store *identity.Store) (*Server, error) {
 		return nil, err
 	}
 	appController := managedapps.New()
-	proxy := newHydraPublicProxy(cfg.HydraPublicURL)
+	proxy := newHydraPublicProxy(cfg.HydraPublicURL, cfg.NativeOAuthClients...)
 	server := &Server{config: cfg, store: store, github: client, httpClient: outboundClient, templates: templates, hydraPublic: proxy, mailer: inviter, managedApps: appController, monitoringClient: monitoring.NewClient(), traffic: newTraffic(), oauth: &oauth2.Config{ClientID: cfg.GitHubClientID, ClientSecret: cfg.GitHubClientSecret, Endpoint: oauthgithub.Endpoint, RedirectURL: callback, Scopes: []string{"read:user", "user:email", "read:org"}}}
 	proxy.ErrorHandler = func(w http.ResponseWriter, r *http.Request, err error) {
 		observe.Errorf("proxy Hydra public request %s: %v", r.URL.Path, err)
@@ -366,31 +366,33 @@ func New(cfg config.Config, store *identity.Store) (*Server, error) {
 // newHydraPublicProxy serves Ory Hydra's public endpoints from Shauth's own
 // origin. Discovery is read uncompressed so the response modes Shauth
 // cannot serve are withdrawn from it before a client sees them.
-func newHydraPublicProxy(target *url.URL) *httputil.ReverseProxy {
+func newHydraPublicProxy(target *url.URL, clients ...config.NativeOAuthClient) *httputil.ReverseProxy {
 	proxy := httputil.NewSingleHostReverseProxy(target)
 	director := proxy.Director
 	proxy.Director = func(request *http.Request) {
 		director(request)
-		if request.URL.Path == discoveryPath {
+		if isDiscovery(request.URL.Path) {
 			request.Header.Del("Accept-Encoding")
 		}
 	}
 	proxy.ModifyResponse = func(response *http.Response) error {
-		if response.Request != nil && response.Request.URL.Path == discoveryPath {
-			return withdrawFormPostResponseMode(response)
+		if response.Request != nil && isDiscovery(response.Request.URL.Path) {
+			return discoveryMetadata(response, clients)
 		}
 		return ensureRedirectBody(response)
 	}
 	return proxy
 }
 
-const discoveryPath = "/.well-known/openid-configuration"
+func isDiscovery(path string) bool {
+	return path == "/.well-known/openid-configuration" || path == "/.well-known/oauth-authorization-server"
+}
 
-// withdrawFormPostResponseMode removes form_post from the advertised response
+// discoveryMetadata removes form_post from the advertised response
 // modes. Hydra answers it with a page that submits itself through an inline
 // script to the application's origin, which Shauth's content security policy
 // rightly forbids, so a client choosing it from discovery would stall.
-func withdrawFormPostResponseMode(response *http.Response) error {
+func discoveryMetadata(response *http.Response, clients []config.NativeOAuthClient) error {
 	if response.StatusCode != http.StatusOK || response.Header.Get("Content-Encoding") != "" {
 		return nil
 	}
@@ -422,6 +424,26 @@ func withdrawFormPostResponseMode(response *http.Response) error {
 	// method that the real authorization endpoint accepts.
 	if _, ok := document["code_challenge_methods_supported"]; ok {
 		document["code_challenge_methods_supported"] = json.RawMessage(`["S256"]`)
+	}
+	if len(clients) > 0 {
+		var scopes []string
+		if raw, ok := document["scopes_supported"]; ok {
+			if err := json.Unmarshal(raw, &scopes); err != nil {
+				return fmt.Errorf("decode advertised scopes: %w", err)
+			}
+		}
+		for _, client := range clients {
+			for _, scope := range client.Scopes {
+				if !slices.Contains(scopes, scope) {
+					scopes = append(scopes, scope)
+				}
+			}
+		}
+		encoded, err := json.Marshal(scopes)
+		if err != nil {
+			return err
+		}
+		document["scopes_supported"] = encoded
 	}
 	if body, err = json.Marshal(document); err != nil {
 		return err

@@ -29,6 +29,11 @@ try {
   registered = true;
   const discovery = await (await request(`${issuer}/.well-known/openid-configuration`)).json();
   assert.deepEqual(discovery.code_challenge_methods_supported, ['S256']);
+  const authorizationServer = await (await request(`${issuer}/.well-known/oauth-authorization-server`)).json();
+  for (const metadata of [discovery, authorizationServer]) {
+    assert.deepEqual(metadata.code_challenge_methods_supported, ['S256']);
+    assert.ok(metadata.scopes_supported.includes('boards.edit'));
+  }
   browser = await chromium.launch({ headless: true, timeout: 20000 });
   const page = await browser.newPage();
   page.setDefaultTimeout(20000);
