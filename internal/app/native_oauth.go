@@ -59,10 +59,10 @@ func (s *Server) bootstrapNativeClients(ctx context.Context) error {
 
 func (s *Server) registerNativeClient(ctx context.Context, client config.NativeOAuthClient) error {
 	want := nativeRegistration{
-		ID: client.ID, Name: client.Name, RedirectURIs: []string{client.RedirectURI},
+		ID: client.ID, Name: client.Name, RedirectURIs: append([]string{client.RedirectURI}, client.AdditionalRedirectURIs...),
 		ResponseTypes: []string{"code"}, GrantTypes: []string{"authorization_code", "refresh_token", deviceGrant},
 		TokenEndpointAuth: "none", Scope: strings.Join(append([]string{"openid", "offline_access"}, client.Scopes...), " "),
-		Audience: []string{client.Audience}, SubjectType: "public",
+		Audience: []string{client.Resource()}, SubjectType: "public",
 	}
 	path := "/admin/clients/" + client.ID
 	endpoint := s.config.HydraAdminURL.ResolveReference(&url.URL{Path: path})
@@ -193,7 +193,7 @@ func (s *Server) nativeIntrospect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !result.Active || result.Issuer != s.config.PublicURL.String() ||
-		result.ClientID != client.ID || !slices.Equal(result.Audience, []string{client.Audience}) ||
+		result.ClientID != client.ID || !slices.Equal(result.Audience, []string{client.Resource()}) ||
 		result.Use != "access_token" || !uuidPathPattern.MatchString(result.Subject) || result.Extra.SID == "" {
 		inactive()
 		return
@@ -209,4 +209,58 @@ func (s *Server) nativeIntrospect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeAdminAPIJSON(w, http.StatusOK, result.introspectedToken)
+}
+
+func (s *Server) providerToken(w http.ResponseWriter, r *http.Request) {
+	// Preserve the original token form for Hydra, including extension parameters.
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
+	if err != nil {
+		writeAdminAPIError(w, http.StatusBadRequest, "invalid token request")
+		return
+	}
+	r.Body = io.NopCloser(bytes.NewReader(body))
+	if !s.bindResource(w, r, false) {
+		return
+	}
+	r.Body = io.NopCloser(bytes.NewReader(body))
+	s.hydraPublic.ServeHTTP(w, r)
+}
+
+// RFC 8707 clients identify a protected endpoint with resource. Hydra's
+// consent flow uses audience. Only translate a registered, exact resource.
+func (s *Server) bindResource(w http.ResponseWriter, r *http.Request, authorize bool) bool {
+	if len(s.config.NativeOAuthClients) == 0 {
+		return true
+	}
+	if err := r.ParseForm(); err != nil {
+		writeAdminAPIError(w, http.StatusBadRequest, "invalid OAuth parameters")
+		return false
+	}
+	if !r.Form.Has("resource") {
+		return true
+	}
+	client, ok := s.nativeClient(r.Form.Get("client_id"))
+	if !ok || len(r.Form["client_id"]) != 1 || !matchesResource(client.Resource(), r.Form) {
+		noStore(w)
+		writeAdminAPIJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_target"})
+		return false
+	}
+	if authorize && !r.Form.Has("audience") {
+		query := r.URL.Query()
+		query.Set("audience", client.Resource())
+		r.URL.RawQuery = query.Encode()
+	}
+	return true
+}
+
+func matchesResource(expected string, params url.Values) bool {
+	if len(params["audience"]) > 1 || (params.Has("audience") && params.Get("audience") != expected) {
+		return false
+	}
+	for _, resource := range params["resource"] {
+		if resource != expected {
+			return false
+		}
+	}
+	return len(params["resource"]) > 0
 }

@@ -15,7 +15,7 @@ const receiver = createServer((_request, response) => {
   response.writeHead(200, { 'content-type': 'text/html', 'cache-control': 'no-store' });
   response.end('<!doctype html><title>OAuth response received</title><p>OAuth response received.</p>');
 });
-await new Promise((resolve, reject) => { receiver.once('error', reject); receiver.listen(0, '127.0.0.1', resolve); });
+await new Promise((resolve, reject) => { receiver.once('error', reject); receiver.listen(17659, '127.0.0.1', resolve); });
 const callback = `http://127.0.0.1:${receiver.address().port}/callback`;
 const clientURL = `http://localhost:4445/admin/clients/${clientID}`;
 let browser;
@@ -65,6 +65,37 @@ try {
   async function exchange(code, proof) {
     return request(`${issuer}/oauth2/token`, { method: 'POST', body: new URLSearchParams({ grant_type: 'authorization_code', client_id: clientID, redirect_uri: callback, code, code_verifier: proof }) });
   }
+  const resource = 'https://boards.example.test/api/mcp';
+  const client = 'test-endpoint';
+  const secret = process.env.SHAUTH_TEST_NATIVE_SECRET;
+  assert.ok(secret, 'The endpoint test needs its own introspection secret');
+  const native = { client_id: client, scope: 'boards.edit', resource, ...fields };
+  const grant = await authorize(native);
+  assert.ok(grant.get('code'), 'The browser approved the exact resource');
+  const exchangeResource = async target => request(`${issuer}/oauth2/token`, {
+    method: 'POST', body: new URLSearchParams({
+      grant_type: 'authorization_code', client_id: client, redirect_uri: callback,
+      code: grant.get('code'), code_verifier: verifier, resource: target,
+    }),
+  });
+  const denied = await exchangeResource('https://boards.example.test');
+  assert.equal(denied.status, 400);
+  assert.equal((await denied.json()).error, 'invalid_target');
+  const exchanged = await exchangeResource(resource);
+  assert.equal(exchanged.status, 200, 'Exchange the code for an endpoint token');
+  const { access_token: access } = await exchanged.json();
+  assert.ok(access);
+  const introspected = await request(`${issuer}/oauth2/introspect`, {
+    method: 'POST',
+    headers: { authorization: 'Basic ' + Buffer.from(client + ':' + secret).toString('base64') },
+    body: new URLSearchParams({ token: access, token_type_hint: 'access_token' }),
+  });
+  assert.equal(introspected.status, 200);
+  const claims = await introspected.json();
+  assert.equal(claims.active, true);
+  assert.deepEqual(claims.aud, [resource]);
+  assert.equal(claims.client_id, client);
+  assert.equal(claims.scope, native.scope);
   const wrongProofGrant = await authorize(fields);
   assert.ok(wrongProofGrant.get('code'), 'S256 issues an authorization code after real consent');
   const refused = await exchange(wrongProofGrant.get('code'), randomBytes(32).toString('base64url'));

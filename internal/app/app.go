@@ -434,8 +434,7 @@ func withdrawFormPostResponseMode(response *http.Response) error {
 
 // providerAuthorize refuses the form_post response mode before Hydra sees the
 // request, with a page saying why, rather than letting Hydra answer with a
-// self-submitting page the browser will not run. Every other authorization
-// request goes to Hydra unchanged.
+// self-submitting page the browser will not run.
 func (s *Server) providerAuthorize(w http.ResponseWriter, r *http.Request) {
 	mode := r.URL.Query().Get("response_mode")
 	if r.Method == http.MethodPost {
@@ -450,6 +449,9 @@ func (s *Server) providerAuthorize(w http.ResponseWriter, r *http.Request) {
 	}
 	if mode == "form_post" {
 		s.failPage(w, r, http.StatusBadRequest, "This application asked for the form_post response mode, which Shauth does not support. The application must use the default query response mode.")
+		return
+	}
+	if !s.bindResource(w, r, true) {
 		return
 	}
 	s.hydraPublic.ServeHTTP(w, r)
@@ -494,6 +496,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("/.well-known/{path...}", s.hydraPublic)
 	mux.HandleFunc("GET /oauth2/sessions/logout", s.providerLogoutStart)
 	mux.HandleFunc("/oauth2/auth", s.providerAuthorize)
+	mux.HandleFunc("POST /oauth2/token", s.providerToken)
 	mux.HandleFunc("POST /oauth2/introspect", s.nativeIntrospect)
 	mux.HandleFunc("GET /oauth/device", s.deviceAuthorization)
 	mux.HandleFunc("POST /oauth/device", s.deviceAuthorizationPost)
@@ -1532,7 +1535,7 @@ func (s *Server) acceptHydraConsent(ctx context.Context, challenge string, conse
 	claims := oidcIdentityClaims(user)
 	payload := map[string]any{"grant_scope": scopes, "remember": true, "remember_for": int64(policy.OIDCSessionLifetime / time.Second), "session": map[string]any{"id_token": claims, "access_token": claims}}
 	if client, ok := s.nativeClient(consent.ClientID); ok {
-		if !slices.Equal(consent.Audience, []string{client.Audience}) {
+		if !slices.Equal(consent.Audience, []string{client.Resource()}) {
 			return "", fmt.Errorf("native OAuth request does not match its registered resource audience")
 		}
 		payload["grant_access_token_audience"] = consent.Audience

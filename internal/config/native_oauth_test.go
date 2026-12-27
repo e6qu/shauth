@@ -43,3 +43,29 @@ func TestNativeOAuthClientRequiresLoopbackCallbackAndProtectedAudience(t *testin
 		})
 	}
 }
+
+func TestEndpointRegistration(t *testing.T) {
+	client := NativeOAuthClient{ID: "native-agent", Name: "Native agent", Audience: "https://app.example.test", ResourcePath: "/api/v1/tools",
+		RedirectURI: "http://127.0.0.1:17653/callback", AdditionalRedirectURIs: []string{"http://localhost:17654/callback"},
+		Scopes: []string{"tools"}, IntrospectionSecret: strings.Repeat("x", 48)}
+	if err := client.Validate(false); err != nil {
+		t.Fatal(err)
+	}
+	if client.Resource() != "https://app.example.test/api/v1/tools" {
+		t.Fatal("unexpected resource")
+	}
+	for _, path := range []string{"tools", "//other", "/a/../tools", "/a%2ftools", "/./tools", "/tools?x", "/tools#x", "/tools/"} {
+		other := client
+		other.ResourcePath = path
+		if other.Validate(false) == nil {
+			t.Errorf("accepted resource path %s", path)
+		}
+	}
+	for _, uri := range []string{client.RedirectURI, "http://localhost.example.com:17654/callback", "http://127.0.0.1:17654/*"} {
+		other := client
+		other.AdditionalRedirectURIs = []string{uri}
+		if other.Validate(false) == nil {
+			t.Errorf("accepted callback %s", uri)
+		}
+	}
+}
