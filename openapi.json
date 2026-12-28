@@ -2613,6 +2613,45 @@
           "description": "The handler reads at most 1 MiB. Additional Hydra fields are accepted."
         }
       }
+    },
+    "/api/v1/me/apps": {
+      "get": {
+        "operationId": "getApiV1MeApps",
+        "summary": "Read the signed-in user’s app catalog, health and validation results",
+        "tags": [
+          "Self-service"
+        ],
+        "security": [
+          {
+            "BrowserSession": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MyAppsObservedResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "A current browser sign-in is required.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/500"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -2836,6 +2875,13 @@
           },
           "token_endpoint_auth_method": {
             "type": "string"
+          },
+          "deployment_owned": {
+            "type": "boolean"
+          },
+          "used_by": {
+            "type": "string",
+            "description": "Catalog application name when this client is in use."
           }
         },
         "required": [
@@ -3012,6 +3058,14 @@
               "from_shauth",
               "from_app"
             ]
+          },
+          "deployment_owned": {
+            "type": "boolean",
+            "description": "The deployment manages this application."
+          },
+          "needs_poll": {
+            "type": "boolean",
+            "description": "At least one check is missing, queued or running."
           }
         },
         "required": [
@@ -3024,7 +3078,9 @@
           "oidc_client_id",
           "created_at",
           "health",
-          "validations"
+          "validations",
+          "deployment_owned",
+          "needs_poll"
         ]
       },
       "AppHealth": {
@@ -3627,10 +3683,15 @@
               },
               "developer_team": {
                 "type": "string"
+              },
+              "rule_count": {
+                "type": "integer",
+                "minimum": 0
               }
             },
             "required": [
-              "enabled"
+              "enabled",
+              "rule_count"
             ]
           },
           "entra": {
@@ -4440,10 +4501,15 @@
               },
               "developer_team": {
                 "type": "string"
+              },
+              "rule_count": {
+                "type": "integer",
+                "minimum": 0
               }
             },
             "required": [
-              "enabled"
+              "enabled",
+              "rule_count"
             ]
           },
           "entra": {
@@ -5228,6 +5294,109 @@
           "schema_version",
           "observed_at",
           "reset_user_id"
+        ]
+      },
+      "CatalogCard": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "slug": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "launch_url": {
+            "type": "string"
+          },
+          "release_revision": {
+            "type": "string"
+          },
+          "health": {
+            "$ref": "#/components/schemas/AppHealth"
+          },
+          "validations": {
+            "type": "object",
+            "properties": {
+              "from_shauth": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/Validation"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "from_app": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/Validation"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "from_shauth",
+              "from_app"
+            ]
+          },
+          "needs_poll": {
+            "type": "boolean",
+            "description": "At least one check is missing, queued or running."
+          },
+          "can_validate": {
+            "type": "boolean"
+          },
+          "monitoring_page_url": {
+            "type": "string",
+            "const": "/monitoring"
+          }
+        },
+        "required": [
+          "slug",
+          "name",
+          "description",
+          "launch_url",
+          "release_revision",
+          "health",
+          "validations",
+          "needs_poll",
+          "can_validate"
+        ]
+      },
+      "MyAppsObservedResponse": {
+        "type": "object",
+        "properties": {
+          "schema_version": {
+            "type": "string",
+            "const": "shauth.my-apps/v1"
+          },
+          "observed_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "apps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CatalogCard"
+            }
+          },
+          "user": {
+            "$ref": "#/components/schemas/User"
+          }
+        },
+        "required": [
+          "schema_version",
+          "observed_at",
+          "apps",
+          "user"
         ]
       }
     },

@@ -643,6 +643,18 @@ func (s *Server) listOIDCClients(ctx context.Context) ([]oidcClient, error) {
 	if err != nil {
 		return nil, dependencyFailure("the OAuth clients could not be listed", err)
 	}
+	apps, err := s.store.ListManagedApps(ctx)
+	if err != nil {
+		return nil, dependencyFailure("the applications using OAuth clients could not be listed", err)
+	}
+	usedBy := make(map[string]string, len(apps))
+	for _, app := range apps {
+		usedBy[app.OIDCClientID] = app.Name
+	}
+	for i := range clients {
+		clients[i].DeploymentOwned = s.isBootstrapClient(clients[i].ID)
+		clients[i].UsedBy = usedBy[clients[i].ID]
+	}
 	sort.Slice(clients, func(i, j int) bool { return clients[i].ID < clients[j].ID })
 	return clients, nil
 }

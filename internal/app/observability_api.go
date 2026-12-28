@@ -472,3 +472,48 @@ func (s *Server) adminAudit(w http.ResponseWriter, r *http.Request) {
 		"Error":    filterError, "Page": browserPage(r, page, len(records), total),
 	}))
 }
+
+// catalogCard lists only data shown on the signed-in Apps page. Machine
+// endpoints, client registration and credentials belong to separate readers.
+type catalogCard struct {
+	Slug              string               `json:"slug"`
+	Name              string               `json:"name"`
+	Description       string               `json:"description"`
+	LaunchURL         string               `json:"launch_url"`
+	ReleaseRevision   string               `json:"release_revision"`
+	Health            appHealthRecord      `json:"health"`
+	Validations       appValidationsRecord `json:"validations"`
+	NeedsPoll         bool                 `json:"needs_poll"`
+	CanValidate       bool                 `json:"can_validate"`
+	MonitoringPageURL string               `json:"monitoring_page_url,omitempty"`
+}
+
+func newCatalogCard(view managedAppView) catalogCard {
+	record := newAppRecord(view)
+	return catalogCard{Slug: record.Slug, Name: record.Name, Description: record.Description,
+		LaunchURL: record.LaunchURL, ReleaseRevision: record.ReleaseRevision, Health: record.Health,
+		Validations: record.Validations, NeedsPoll: view.NeedsPoll, CanValidate: view.Operator,
+		MonitoringPageURL: view.MonitoringPageURL}
+}
+
+func (s *Server) myAppsAPI(w http.ResponseWriter, r *http.Request) {
+	noStore(w)
+	user, _, err := s.current(r)
+	if err != nil {
+		writeAdminAPIError(w, http.StatusUnauthorized, "sign-in required")
+		return
+	}
+	views, err := s.catalogFor(r.Context(), user.Role)
+	if err != nil {
+		writeOperationFailure(w, "list your applications", err)
+		return
+	}
+	cards := make([]catalogCard, 0, len(views))
+	for _, view := range views {
+		cards = append(cards, newCatalogCard(view))
+	}
+	writeAdminAPIJSON(w, http.StatusOK, map[string]any{
+		"schema_version": "shauth.my-apps/v1", "observed_at": time.Now().UTC(),
+		"user": newUserRecord(user), "apps": cards,
+	})
+}

@@ -355,10 +355,8 @@ func TestConnectorsAPIReportsConnectorCoordinates(t *testing.T) {
 		},
 		oauth: &oauth2.Config{},
 	}
-	request := httptest.NewRequest(http.MethodGet, "/api/v1/connectors", nil)
-	request.Header.Set("Authorization", "Bearer "+readToken)
 	response := httptest.NewRecorder()
-	server.connectorsAPI(response, request)
+	server.writeConnectors(response, 3)
 	if response.Code != http.StatusOK {
 		t.Fatalf("status = %d, body = %s", response.Code, response.Body.String())
 	}
@@ -367,6 +365,7 @@ func TestConnectorsAPIReportsConnectorCoordinates(t *testing.T) {
 		ObservedAt    time.Time `json:"observed_at"`
 		GitHub        struct {
 			Enabled       bool   `json:"enabled"`
+			RuleCount     int    `json:"rule_count"`
 			AdminTeam     string `json:"admin_team"`
 			DeveloperTeam string `json:"developer_team"`
 		} `json:"github"`
@@ -381,7 +380,7 @@ func TestConnectorsAPIReportsConnectorCoordinates(t *testing.T) {
 	if envelope.SchemaVersion != "shauth.connectors/v1" || envelope.ObservedAt.IsZero() {
 		t.Fatalf("envelope = %#v", envelope)
 	}
-	if !envelope.GitHub.Enabled || envelope.GitHub.AdminTeam != "example-org/admins" || envelope.GitHub.DeveloperTeam != "example-org/developers" {
+	if envelope.GitHub.RuleCount != 3 || !envelope.GitHub.Enabled || envelope.GitHub.AdminTeam != "example-org/admins" || envelope.GitHub.DeveloperTeam != "example-org/developers" {
 		t.Fatalf("github connector = %#v", envelope.GitHub)
 	}
 	if envelope.Entra.Enabled || envelope.Entra.TenantID != "" {
