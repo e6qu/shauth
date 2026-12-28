@@ -1,5 +1,7 @@
 # Shauth
 
+Shauth is free software under the [GNU Affero General Public License](LICENSE), version 3 or any later version (`AGPL-3.0-or-later`).
+
 Shauth provides single sign-on and coordinated sign-out for registered
 applications. Use GitHub, a configured Microsoft Entra ID tenant, or a local
 account to sign in.
@@ -28,3 +30,13 @@ The Chromium validator tests sign-in and global sign-out for registered apps.
 | Develop and test | [Local setup and CI](docs/development.md) · [Agent guidelines](AGENTS.md) |
 
 Run `./scripts/test-stack.sh` to test Shauth with PostgreSQL, Hydra, and Chromium.
+
+## License
+
+You can redistribute and modify Shauth under the terms of the GNU Affero
+General Public License as published by the Free Software Foundation, either
+version 3 of the License or, at your option, any later version.
+
+Shauth is distributed without any warranty, including the implied warranties
+of merchantability or fitness for a particular purpose. See [LICENSE](LICENSE)
+for the complete terms. Third-party components retain their own licenses.

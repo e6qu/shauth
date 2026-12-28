@@ -96,7 +96,7 @@ enqueue call.
 | Endpoint | Schema | Notes |
 |---|---|---|
 | `GET /api/v1/health/deep` | `deep-health/v1` | Checks each dependency and start-up invariant, with its latency. `503` when Shauth cannot work. |
-| `GET /api/v1/monitoring` | `monitoring/v1` | Self-checks, active sessions, the build, and each [monitoring source](operations.md#monitoring-sources). Reports `postgresql_healthy: false` instead of failing. |
+| `GET /api/v1/monitoring` | `monitoring/v1` | Self-checks, active sessions, the build revision, source URL and license, and each [monitoring source](operations.md#monitoring-sources). Reports `postgresql_healthy: false` instead of failing. |
 | `GET /api/v1/metrics` | `metrics/v1` | Counts from PostgreSQL: accounts, sessions, invitations, apps, the validation queue, and the logout backlog. |
 | `GET /api/v1/metrics/requests` | `request-metrics/v1` | This instance since it started: per route pattern, counts, status classes and latency percentiles. |
 | `GET /api/v1/logs?level=&contains=&since=&limit=` | `logs/v1` | This instance's recent log lines, newest first. Held in memory only. |

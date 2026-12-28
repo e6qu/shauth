@@ -611,7 +611,7 @@ func (s *Server) monitoringAPI(w http.ResponseWriter, r *http.Request) {
 	writeAdminAPIJSON(w, http.StatusOK, map[string]any{
 		"schema_version":     "shauth.monitoring/v1",
 		"observed_at":        time.Now().UTC(),
-		"build":              map[string]any{"revision": version.Revision(), "started_at": version.StartedAt()},
+		"build":              map[string]any{"revision": version.Revision(), "started_at": version.StartedAt(), "license": "AGPL-3.0-or-later", "source_url": version.SourceURL()},
 		"active_sessions":    active,
 		"postgresql_healthy": postgresHealthy,
 		"hydra_healthy":      s.hydraReady(r.Context()),

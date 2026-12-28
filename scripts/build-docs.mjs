@@ -122,7 +122,7 @@ function pageShell({ title, description, active, content, toc = [], source }) {
       <div class="docs-article-topline"><p class="eyebrow">Shauth documentation</p>${source ? `<a href="${repository}docs/${escape(source)}">View Markdown source</a>` : ''}</div>
       ${toc.length ? `<details class="docs-contents"><summary>On this page</summary><nav aria-label="On this page"><ul>${toc.map(item => `<li class="docs-depth-${item.depth}"><a href="#${escape(item.id)}">${escape(item.text)}</a></li>`).join('')}</ul></nav></details>` : ''}
       <article class="docs-prose">${content}</article>
-      <footer class="docs-article-footer"><a href="../demo/">Try the interactive demo</a><a href="../storybook/">Explore components</a><a href="../openapi.json">Download OpenAPI JSON</a></footer>
+      <footer class="docs-article-footer"><a rel="license" href="../LICENSE.txt">AGPLv3 or later</a><a href="../demo/">Try the interactive demo</a><a href="../storybook/">Explore components</a><a href="../openapi.json">Download OpenAPI JSON</a></footer>
     </main>
   </div>
 </body>

@@ -4139,6 +4139,7 @@ func (s *Server) view(r *http.Request, title string, data map[string]any) map[st
 	}
 	data["Path"] = r.URL.Path
 	data["Revision"] = version.Short()
+	data["SourceURL"] = version.SourceURL()
 	data["StartedAt"] = version.StartedAt()
 	if _, ok := data["SignedIn"]; !ok {
 		user, _, err := s.current(r)

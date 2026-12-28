@@ -31,3 +31,12 @@ func Short() string {
 
 // StartedAt reports when this process began serving, in UTC.
 func StartedAt() time.Time { return startedAt }
+
+// SourceURL points to the exact release tree when the build has a Git revision.
+func SourceURL() string {
+	const project = "https://github.com/e6qu/shauth"
+	if revision == "unknown" {
+		return project
+	}
+	return project + "/tree/" + revision
+}

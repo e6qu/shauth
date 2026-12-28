@@ -2,6 +2,10 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Shauth API",
+    "license": {
+      "name": "GNU Affero General Public License v3.0 or later",
+      "identifier": "AGPL-3.0-or-later"
+    },
     "version": "1.0.0",
     "description": "Deployment-neutral identity administration, observability, self-service, and internal caller contracts. Paths are relative to the Shauth service origin, not the GitHub Pages documentation site. Most success responses carry an explicit schema_version and observed_at; health and internal worker/hook responses use the shapes documented per operation. Tokens are distinct runtime-injected bearer credentials. No credentials or deployment URLs are embedded here."
   },
@@ -4702,6 +4706,14 @@
               "started_at": {
                 "type": "string",
                 "format": "date-time"
+              },
+              "license": {
+                "type": "string",
+                "const": "AGPL-3.0-or-later"
+              },
+              "source_url": {
+                "type": "string",
+                "format": "uri"
               }
             },
             "required": [
