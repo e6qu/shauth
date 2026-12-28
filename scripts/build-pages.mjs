@@ -32,6 +32,7 @@ await mkdir(new URL('../.pages/', import.meta.url));
 for (const name of ['index.html', '.nojekyll', 'assets', 'demo', 'components.js', 'docs.css', 'docs-search.js']) {
   await cp(new URL(`../website/${name}`, import.meta.url), new URL(`../.pages/${name}`, import.meta.url), { recursive: true });
 }
+await cp(new URL('../LICENSE', import.meta.url), new URL('../.pages/LICENSE.txt', import.meta.url));
 await cp(new URL('../openapi.json', import.meta.url), new URL('../.pages/openapi.json', import.meta.url));
 await run(process.execPath, ['scripts/build-docs.mjs']);
 await run('npm', ['--prefix', 'website', 'run', 'build:storybook']);

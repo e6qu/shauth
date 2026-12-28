@@ -26,6 +26,7 @@ const securitySchemes = document.components?.securitySchemes ?? {};
 const catalog = new Set(['applicationsAPI', 'appAPI', 'applicationValidationStatusAPI', 'applicationValidationHistoryAPI']);
 const securityByHandler = {
   health: [],
+  myAppsAPI: ['BrowserSession'],
   mySessionsAPI: ['BrowserSession'],
   revokeMySessionAPI: ['BrowserSession'],
   sessionResetAPI: ['SessionReset'],

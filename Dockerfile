@@ -52,6 +52,8 @@ RUN go mod vendor \
     && go test -mod=vendor -timeout=120s github.com/go-jose/go-jose/v3 github.com/jackc/pgproto3/v2
 RUN CGO_ENABLED=0 GOOS=linux go build -mod=vendor -trimpath -ldflags='-s -w' -o /out/hydra .
 
+LABEL org.opencontainers.image.licenses="AGPL-3.0-or-later"
+COPY LICENSE /licenses/shauth/LICENSE
 FROM gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
 COPY --from=build /out/shauth /shauth
 COPY --from=build /out/shauth-migrate /shauth-migrate

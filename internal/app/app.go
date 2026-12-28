@@ -550,6 +550,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/sessions/{id}", s.sessionAPI)
 	mux.HandleFunc("GET /api/v1/logout-grants", s.logoutGrantsAPI)
 	mux.HandleFunc("GET /api/v1/apps/{slug}", s.appAPI)
+	mux.HandleFunc("GET /api/v1/me/apps", s.myAppsAPI)
 	mux.HandleFunc("GET /api/v1/me/sessions", s.mySessionsAPI)
 	mux.HandleFunc("POST /internal/me/sessions/{id}/revoke", s.revokeMySessionAPI)
 	mux.HandleFunc("GET /account", s.account)
@@ -1940,6 +1941,7 @@ func (s *Server) viewsWithStatus(ctx context.Context, apps []identity.ManagedApp
 	var probes sync.WaitGroup
 	for index, app := range apps {
 		views[index] = newManagedAppView(app)
+		views[index].DeploymentOwned = s.isBootstrapSlug(app.Slug)
 		probes.Add(1)
 		limit <- struct{}{}
 		go func(view *managedAppView, app identity.ManagedApp) {
@@ -1980,13 +1982,25 @@ func setMonitoringPageURLs(apps []managedAppView, role identity.Role) {
 	}
 }
 
+func (s *Server) catalogFor(ctx context.Context, role identity.Role) ([]managedAppView, error) {
+	apps, err := s.appViews(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for i := range apps {
+		apps[i].Operator = role == identity.RoleAdmin
+	}
+	setMonitoringPageURLs(apps, role)
+	return apps, nil
+}
+
 func (s *Server) apps(w http.ResponseWriter, r *http.Request) {
 	user, _, err := s.current(r)
 	if err != nil {
 		http.Redirect(w, r, "/login?next=/apps", http.StatusSeeOther)
 		return
 	}
-	apps, err := s.appViews(r.Context())
+	apps, err := s.catalogFor(r.Context(), user.Role)
 	if err != nil {
 		observe.Errorf("list applications: %v", err)
 		s.failPage(w, r, http.StatusInternalServerError, "The application catalog could not be loaded.")
@@ -1996,9 +2010,7 @@ func (s *Server) apps(w http.ResponseWriter, r *http.Request) {
 	for index := range apps {
 		apps[index].CSRF = token
 		apps[index].ReturnTo = "/apps"
-		apps[index].Operator = user.Role == identity.RoleAdmin
 	}
-	setMonitoringPageURLs(apps, user.Role)
 	s.render(w, "apps", s.view(r, "Apps", map[string]any{"SignedIn": true, "User": newUserRecord(user), "Apps": apps, "IsAdmin": user.Role == identity.RoleAdmin, "Error": noticeError(r), "Done": noticeDone(r)}))
 }
 
@@ -2071,7 +2083,6 @@ func (s *Server) renderAdminAppsForm(w http.ResponseWriter, r *http.Request, sta
 		apps[index].CSRF = token
 		apps[index].ReturnTo = "/admin/apps"
 		apps[index].Operator = true
-		apps[index].DeploymentOwned = s.isBootstrapSlug(apps[index].Slug)
 	}
 	if status != http.StatusOK {
 		w.WriteHeader(status)
@@ -2279,6 +2290,8 @@ type appValidationsRecord struct {
 }
 
 type appRecord struct {
+	DeploymentOwned bool                 `json:"deployment_owned"`
+	NeedsPoll       bool                 `json:"needs_poll"`
 	Slug            string               `json:"slug"`
 	Name            string               `json:"name"`
 	Description     string               `json:"description,omitempty"`
@@ -2296,6 +2309,7 @@ type appRecord struct {
 
 func newAppRecord(view managedAppView) appRecord {
 	record := appRecord{
+		DeploymentOwned: view.DeploymentOwned, NeedsPoll: view.NeedsPoll,
 		Slug: view.Slug, Name: view.Name, Description: view.Description,
 		ReleaseRevision: view.ReleaseRevision, LaunchURL: view.LaunchURL,
 		HealthURL: view.HealthURL, MonitoringURL: view.MonitoringURL,
@@ -2620,20 +2634,6 @@ func (s *Server) renderOIDCClientsForm(w http.ResponseWriter, r *http.Request, s
 		failureStatus, failureMessage := describeOperationFailure("list OAuth clients", err)
 		s.failPage(w, r, failureStatus, failureMessage)
 		return
-	}
-	apps, err := s.store.ListManagedApps(r.Context())
-	if err != nil {
-		observe.Errorf("list applications for the OAuth client page: %v", err)
-		s.failPage(w, r, http.StatusInternalServerError, "The OAuth clients could not be loaded.")
-		return
-	}
-	usedBy := make(map[string]string, len(apps))
-	for _, app := range apps {
-		usedBy[app.OIDCClientID] = app.Name
-	}
-	for index := range clients {
-		clients[index].DeploymentOwned = s.isBootstrapClient(clients[index].ID)
-		clients[index].UsedBy = usedBy[clients[index].ID]
 	}
 	if status != http.StatusOK {
 		w.WriteHeader(status)
@@ -4139,6 +4139,7 @@ func (s *Server) view(r *http.Request, title string, data map[string]any) map[st
 	}
 	data["Path"] = r.URL.Path
 	data["Revision"] = version.Short()
+	data["SourceURL"] = version.SourceURL()
 	data["StartedAt"] = version.StartedAt()
 	if _, ok := data["SignedIn"]; !ok {
 		user, _, err := s.current(r)

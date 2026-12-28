@@ -34,6 +34,10 @@ try {
   page.on('request', request => assert.equal(new URL(request.url()).origin, origin, 'The tour must not contact an identity provider or third-party asset host'));
   await page.goto(`${origin}/shauth/`, { waitUntil: 'networkidle' });
   assert.equal(await page.locator('h1').count(), 1);
+  assert.equal(await page.locator('a[rel="license"]').getAttribute('href'), 'LICENSE.txt');
+  const license = await page.request.get(origin + '/shauth/LICENSE.txt');
+  assert.equal(license.status(), 200);
+  assert.equal(await license.text(), await readFile(new URL('../LICENSE', import.meta.url), 'utf8'));
   assert.equal(await page.locator('form, input, iframe').count(), 0, 'The static tour must not collect credentials or embed live administration');
   await page.keyboard.press('Tab');
   assert.equal(await page.locator(':focus').innerText(), 'Skip to content');

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 // Package gateway provides a generic OpenID Connect relying-party reverse
-// proxy for UI-only services that cannot own an OIDC client themselves.
+// proxy for browser sessions and opt-in native OAuth API access.
 package gateway
 
 import (
@@ -17,6 +17,7 @@ import (
 var immutableApplicationRelease = regexp.MustCompile(`^(?:[0-9a-f]{12,64}|sha256:[0-9a-f]{64})$`)
 
 type Config struct {
+	Native                 *NativeAccess
 	Address                string
 	Issuer                 *url.URL
 	ClientID               string
@@ -121,6 +122,11 @@ func Load(getenv func(string) string) (Config, error) {
 		}
 		config.UpstreamBackchannelURL = upstreamURL.ResolveReference(path)
 	}
+	access, err := loadNativeAccess(getenv, config)
+	if err != nil {
+		return Config{}, err
+	}
+	config.Native = access
 	return config, nil
 }
 

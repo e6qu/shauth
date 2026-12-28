@@ -91,3 +91,24 @@ values:
 The application's own UI must still expose `data-shauth-user` and
 `data-shauth-sign-out` on its launch page. `/auth/session` provides the user
 and `POST /auth/logout` signs out.
+
+## Native clients on private API paths
+
+Use this opt-in mode only when the upstream validates a Shauth bearer token
+and resolves its subject independently. Set all four gateway settings together.
+
+- `OIDC_GATEWAY_NATIVE_CLIENT_ID` names a registered public client whose
+  audience is exactly the gateway's public origin, including any port.
+- `OIDC_GATEWAY_NATIVE_INTROSPECTION_SECRET` is the resource server's
+  separate secret. Never distribute it to a native client.
+- `OIDC_GATEWAY_NATIVE_SCOPE` names the required resource scope. Request
+  `openid` as well for the upstream UserInfo lookup.
+- `OIDC_GATEWAY_NATIVE_PATHS` lists comma-separated absolute directory
+  prefixes with trailing slashes. The root and gateway auth paths are reserved.
+
+On each token request the gateway asks the configured issuer to introspect the
+access token, checks its active session, client, audience, issuer, lifetime
+and scopes, and passes the token to the trusted upstream without cookies.
+It suppresses upstream cookies on that response. Invalid credentials are
+rejected and a failed introspection stops the request. Requests without an
+Authorization header use the browser session flow.

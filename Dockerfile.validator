@@ -10,6 +10,8 @@ COPY internal/observe ./internal/observe
 COPY cmd/shauth-validator ./cmd/shauth-validator
 RUN CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o /out/shauth-validator ./cmd/shauth-validator
 
+LABEL org.opencontainers.image.licenses="AGPL-3.0-or-later"
+COPY LICENSE /licenses/shauth/LICENSE
 FROM mirror.gcr.io/library/node:26.15.1-trixie-slim@sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c27e
 WORKDIR /opt/shauth-validator
 ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright

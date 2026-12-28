@@ -50,9 +50,9 @@ Every error body is `{"error": "…"}`.
 | `GET /api/v1/sessions?state=active\|all&user_id=&since=` | `sessions/v1` | Every account's browser sessions. |
 | `GET /api/v1/sessions/{id}` | `session/v1` | Includes the correlated Hydra login sessions. |
 | `GET /api/v1/session-policy` | `session-policy/v1` | |
-| `GET /api/v1/oidc-clients` | `oidc-clients/v1` | Never includes secrets. |
+| `GET /api/v1/oidc-clients` | `oidc-clients/v1` | Lists deployment ownership and the dependent application in `used_by`. Secrets are write-only. |
 | `GET /api/v1/github-mappings` | `github-role-mappings/v1` | User rules include `github_user_id`. |
-| `GET /api/v1/connectors` | `connectors/v1` | GitHub and Entra ID settings. |
+| `GET /api/v1/connectors` | `connectors/v1` | GitHub and Entra ID settings, including the GitHub access rule count. |
 
 A paged response has a `page` object with `limit`, `offset`, `returned`,
 `total` and `has_more`. Users report `identity_source` (`local`, `github` or
@@ -85,7 +85,7 @@ enqueue call.
 
 | Endpoint | Schema | Notes |
 |---|---|---|
-| `GET /api/v1/apps` | `apps/v1` | Every app's coordinates, health, and latest result per direction. |
+| `GET /api/v1/apps` | `apps/v1` | Every app’s coordinates, deployment ownership, health, polling state and latest result per direction. |
 | `GET /api/v1/apps/{slug}` | `app/v1` | One app. |
 | `GET /api/v1/apps/validations` | `app-validations/v1` | Latest run per app and direction, with `duration_ms` and `witness`. |
 | `GET /api/v1/apps/validations/history?slug=&limit=` | `app-validation-history/v1` | Newest first. `limit` defaults to 50, maximum 500. |
@@ -96,7 +96,7 @@ enqueue call.
 | Endpoint | Schema | Notes |
 |---|---|---|
 | `GET /api/v1/health/deep` | `deep-health/v1` | Checks each dependency and start-up invariant, with its latency. `503` when Shauth cannot work. |
-| `GET /api/v1/monitoring` | `monitoring/v1` | Self-checks, active sessions, the build, and each [monitoring source](operations.md#monitoring-sources). Reports `postgresql_healthy: false` instead of failing. |
+| `GET /api/v1/monitoring` | `monitoring/v1` | Self-checks, active sessions, the build revision, source URL and license, and each [monitoring source](operations.md#monitoring-sources). Reports `postgresql_healthy: false` instead of failing. |
 | `GET /api/v1/metrics` | `metrics/v1` | Counts from PostgreSQL: accounts, sessions, invitations, apps, the validation queue, and the logout backlog. |
 | `GET /api/v1/metrics/requests` | `request-metrics/v1` | This instance since it started: per route pattern, counts, status classes and latency percentiles. |
 | `GET /api/v1/logs?level=&contains=&since=&limit=` | `logs/v1` | This instance's recent log lines, newest first. Held in memory only. |
@@ -125,6 +125,7 @@ needed.
 
 | Endpoint | Notes |
 |---|---|
+| `GET /api/v1/me/apps` | The signed-in account and its app cards, including launch links, health, both validation results, polling state, validation permission and the administrator monitoring link. |
 | `GET /api/v1/me/sessions` | The caller's sessions. |
 | `POST /internal/me/sessions/{id}/revoke` | Answers `404` for someone else's session. |
 

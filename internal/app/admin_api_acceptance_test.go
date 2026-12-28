@@ -486,6 +486,11 @@ func TestAdminAPIOIDCClientAndManagedAppLifecycle(t *testing.T) {
 		t.Fatalf("app receipt = %#v", appReceipt)
 	}
 
+	linked := adminAPIAcceptanceRequest(t, handler, http.MethodGet, "https://auth.example.test/api/v1/oidc-clients", adminAPIAcceptanceReadToken, "")
+	if linked.Code != http.StatusOK || !strings.Contains(linked.Body.String(), `"used_by":"Administration API acceptance app"`) || !appReceipt.App.NeedsPoll {
+		t.Fatal("registration did not report its dependent app and pending validation")
+	}
+
 	unregistered := adminAPIAcceptanceRequest(t, handler, http.MethodPost, "https://auth.example.test/internal/apps", adminAPIAcceptanceWriteToken, strings.ReplaceAll(appBody, slug, slug+"-unregistered"))
 	if unregistered.Code != http.StatusBadRequest {
 		t.Fatalf("unregistered client app status = %d, body = %s", unregistered.Code, unregistered.Body.String())
@@ -1096,5 +1101,54 @@ func TestSessionResetRequiresItsOwnCredentialAndEndsEverySession(t *testing.T) {
 	}
 	if response := reset(sessionResetAcceptanceToken, "application/x-www-form-urlencoded", "user_id="+user.ID); response.Code != http.StatusOK {
 		t.Fatalf("form-encoded reset = %d: %s", response.Code, response.Body.String())
+	}
+}
+
+func TestCatalogAPIUsesBrowserIdentityAndRole(t *testing.T) {
+	pool, server, store := newAdminAPIAcceptanceService(t)
+	handler := server.Handler()
+	insertAcceptanceCatalogApp(t, pool, "my-workshop", "http://127.0.0.1:9/health")
+	if _, err := pool.Exec(context.Background(), "UPDATE managed_apps SET monitoring_url='https://my-workshop.example.test/observation'"); err != nil {
+		t.Fatal(err)
+	}
+	const endpoint = "https://auth.example.test/api/v1/me/apps"
+	anonymous := adminAPIAcceptanceRequest(t, handler, http.MethodGet, endpoint, adminAPIAcceptanceReadToken, "")
+	if anonymous.Code != http.StatusUnauthorized {
+		t.Fatal("a machine reader cannot stand in for a browser account")
+	}
+	for _, role := range []identity.Role{identity.RoleDeveloper, identity.RoleAdmin} {
+		name := "catalog-" + string(role)
+		user, err := store.CreatePasswordUser(context.Background(), name, name+"@example.test", "a-long-acceptance-password", role)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cookie, _, err := store.CreateSession(context.Background(), user.ID, "catalog acceptance", net.ParseIP("192.0.2.10"), time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		request := httptest.NewRequest(http.MethodGet, endpoint, nil)
+		request.AddCookie(&http.Cookie{Name: server.cookieName(browserSessionCookie), Value: cookie})
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, request)
+		var result struct {
+			User userRecord    `json:"user"`
+			Apps []catalogCard `json:"apps"`
+		}
+		if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &result) != nil || len(result.Apps) != 1 || result.User.ID != user.ID {
+			t.Fatalf("catalog status %d", response.Code)
+		}
+		card := result.Apps[0]
+		if card.Slug != "my-workshop" || !card.NeedsPoll || card.CanValidate != (role == identity.RoleAdmin) || (card.MonitoringPageURL == "/monitoring") != (role == identity.RoleAdmin) {
+			t.Fatalf("wrong card for %s", role)
+		}
+		for _, private := range []string{"monitoring_url", "oidc_client_id", "validation_url", "signed_out_url", "/observation"} {
+			if strings.Contains(response.Body.String(), private) {
+				t.Fatalf("catalog disclosed %s", private)
+			}
+		}
+	}
+	connectors := adminAPIAcceptanceRequest(t, handler, http.MethodGet, "https://auth.example.test/api/v1/connectors", adminAPIAcceptanceReadToken, "")
+	if connectors.Code != http.StatusOK || !strings.Contains(connectors.Body.String(), `"rule_count":0`) {
+		t.Fatal("missing connector rule count")
 	}
 }

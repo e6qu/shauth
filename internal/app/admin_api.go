@@ -14,7 +14,6 @@ import (
 	"errors"
 	"net/http"
 	"regexp"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -362,22 +361,32 @@ func (s *Server) updateSessionPolicyAPI(w http.ResponseWriter, r *http.Request) 
 	})
 }
 
+// These properties describe local ownership and must never be sent to Hydra.
+type clientRegistration struct {
+	oidcClient
+	Managed     bool   `json:"deployment_owned"`
+	Application string `json:"used_by,omitempty"`
+}
+
 func (s *Server) oidcClientsAPI(w http.ResponseWriter, r *http.Request) {
 	noStore(w)
 	if !s.requireAdminAPIReadToken(w, r) {
 		return
 	}
-	clients, err := s.hydraClients(r.Context())
+	clients, err := s.listOIDCClients(r.Context())
 	if err != nil {
 		observe.Errorf("list OAuth clients: %v", err)
 		writeAdminAPIError(w, http.StatusBadGateway, "could not query OAuth clients")
 		return
 	}
-	sort.Slice(clients, func(i, j int) bool { return clients[i].ID < clients[j].ID })
+	records := make([]clientRegistration, 0, len(clients))
+	for _, client := range clients {
+		records = append(records, clientRegistration{client, client.DeploymentOwned, client.UsedBy})
+	}
 	writeAdminAPIJSON(w, http.StatusOK, map[string]any{
 		"schema_version": "shauth.oidc-clients/v1",
 		"observed_at":    time.Now().UTC(),
-		"clients":        clients,
+		"clients":        records,
 	})
 }
 
@@ -533,14 +542,24 @@ func (s *Server) connectorsAPI(w http.ResponseWriter, r *http.Request) {
 	if !s.requireAdminAPIReadToken(w, r) {
 		return
 	}
-	github := map[string]any{"enabled": s.oauth != nil}
-	if s.oauth != nil {
-		github["admin_team"] = s.config.GitHubAdminTeam
-		github["developer_team"] = s.config.GitHubDeveloperTeam
+	mappings, err := s.store.ListGitHubRoleMappings(r.Context())
+	if err != nil {
+		writeOperationFailure(w, "count GitHub access rules", err)
+		return
 	}
-	entra := map[string]any{"enabled": s.entraOAuth != nil}
-	if s.entraOAuth != nil {
-		entra["tenant_id"] = s.config.EntraTenantID
+	s.writeConnectors(w, len(mappings))
+}
+
+func (s *Server) writeConnectors(w http.ResponseWriter, ruleCount int) {
+	settings := s.connectors()
+	github := map[string]any{"enabled": settings.GitHubEnabled, "rule_count": ruleCount}
+	if settings.GitHubEnabled {
+		github["admin_team"] = settings.GitHubAdminTeam
+		github["developer_team"] = settings.GitHubDeveloperTeam
+	}
+	entra := map[string]any{"enabled": settings.EntraEnabled}
+	if settings.EntraEnabled {
+		entra["tenant_id"] = settings.EntraTenantID
 	}
 	writeAdminAPIJSON(w, http.StatusOK, map[string]any{
 		"schema_version": "shauth.connectors/v1",
@@ -592,7 +611,7 @@ func (s *Server) monitoringAPI(w http.ResponseWriter, r *http.Request) {
 	writeAdminAPIJSON(w, http.StatusOK, map[string]any{
 		"schema_version":     "shauth.monitoring/v1",
 		"observed_at":        time.Now().UTC(),
-		"build":              map[string]any{"revision": version.Revision(), "started_at": version.StartedAt()},
+		"build":              map[string]any{"revision": version.Revision(), "started_at": version.StartedAt(), "license": "AGPL-3.0-or-later", "source_url": version.SourceURL()},
 		"active_sessions":    active,
 		"postgresql_healthy": postgresHealthy,
 		"hydra_healthy":      s.hydraReady(r.Context()),
