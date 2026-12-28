@@ -243,7 +243,7 @@ func (server *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /auth/frontchannel-logout", server.frontchannelLogout)
 	mux.HandleFunc("POST /auth/backchannel-logout", server.backchannelLogout)
 	mux.HandleFunc("GET /auth/healthz", server.healthz)
-	mux.Handle("/", server.requireSession(server.proxy))
+	mux.Handle("/", server.protectedUpstream())
 	return server.securityHeaders(boundAuthRoutes(mux))
 }
 
