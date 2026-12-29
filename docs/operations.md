@@ -241,5 +241,9 @@ at login, consent, token issuance, refresh and native introspection.
 
 The only automated exception is a validation identity checked out by a
 running validation with a live lease. It keeps its developer role. The
-gateway bounds its session by the signed validation deadline. Existing
-gateway sessions default to having no validation exemption.
+issuer writes the signed `validation_until` claim as a UTC RFC 3339 string.
+The gateway requires a future deadline for that exception and caps both
+session and cookie lifetimes at the earlier of the lease and the ordinary
+session limit. Existing sessions default to having no validation exemption.
+The stack test exercises a restricted gateway alongside two ordinary ones
+and checks the role, exemption flag and session lifetime in PostgreSQL.

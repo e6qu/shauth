@@ -15,6 +15,40 @@ import (
 	"time"
 )
 
+func TestSignedValidationDeadline(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		value         string
+		invalid, live bool
+	}{
+		{`{}`, false, false},
+		{`{"validation_until":null}`, false, false},
+		{`{"validation_until":1796083201}`, true, false},
+		{`{"validation_until":"invalid"}`, true, false},
+		{`{"validation_until":"2026-11-30T23:59:59Z"}`, false, false},
+		{`{"validation_until":"2026-12-01T00:00:00Z"}`, false, false},
+		{`{"validation_until":"2026-12-01T00:00:00.5Z"}`, false, false},
+		{`{"validation_until":"2026-12-01T00:00:01Z"}`, false, true},
+	} {
+		var claims identityClaims
+		err := json.Unmarshal([]byte(tc.value), &claims)
+		if (err != nil) != tc.invalid {
+			t.Fatalf("deadline %s: %v", tc.value, err)
+		}
+		if err != nil {
+			continue
+		}
+		if claims.liveValidation(now) {
+			t.Fatal("missing role received a validation exception")
+		}
+		claims.Role = "developer"
+		if claims.liveValidation(now) != tc.live {
+			t.Fatalf("unexpected access for %s", tc.value)
+		}
+	}
+}
+
 func TestValidationPagePublishesClosedIdentityAndLogoutContract(t *testing.T) {
 	t.Parallel()
 	var rendered bytes.Buffer
