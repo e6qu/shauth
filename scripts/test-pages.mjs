@@ -26,6 +26,16 @@ let browser;
 try {
   browser = await chromium.launch({ headless: true, timeout: 20000 });
   const problems = [];
+  const russian = await browser.newPage({locale: 'ru-RU', viewport: {width: 360, height: 800}});
+  russian.setDefaultTimeout(10000);
+  await russian.goto(origin + '/shauth/');
+  await russian.getByRole('link', {name:'Попробовать демо'}).click();
+  await russian.getByRole('heading', {name:'Приложения', exact:true}).waitFor();
+  await russian.getByRole('link', {name:'Пользователи', exact:true}).click();
+  await russian.getByRole('heading', {name:'Пользователи', exact:true}).waitFor();
+  await russian.selectOption('#language-choice','en');
+  await russian.getByRole('heading', {name:'Users', exact:true}).waitFor();
+  await russian.close();
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 }, colorScheme: 'light' });
   page.setDefaultTimeout(10000);
   page.on('pageerror', error => problems.push(error.message));

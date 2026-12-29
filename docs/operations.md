@@ -211,3 +211,35 @@ ECS.
 | `GET /healthz` | Liveness. Unauthenticated, shallow. |
 | `GET /api/v1/health/deep` | Readiness and diagnosis. Checks PostgreSQL, Hydra, the session policy, the client catalog, the mailer, the validation queue, and drift between recorded and live app registrations. |
 | `/monitoring`, `/admin/logs`, `/admin/audit`, `/admin/sessions` | The same data, for administrators in a browser. |
+
+## Browser languages
+
+Shauth serves English and Russian. Choose a language in the header and
+confirm with the check mark. **Automatic** clears the override. The
+same-origin form uses the usual CSRF protection on `POST /language` and
+keeps the original local destination on GET pages. The explicit choice
+is a host-only HttpOnly cookie for one year. The public tour and demo
+store their choice locally in the browser.
+
+Automatic mode tries the supported languages in browser preference order.
+If neither matches, a Russian regional tag or a Russian browser time zone
+suggests Russian. Otherwise the interface uses English. Time zone detection
+runs locally on entry pages and records only a session region hint. There is
+no IP lookup or geolocation permission. User content, application names,
+log text, protocol values and machine-readable API responses are preserved.
+
+## Admin-only clients
+
+Set `SHAUTH_ADMIN_ONLY_CLIENTS` to a comma-separated list of exact OIDC
+client IDs. Include separate native and browser IDs for a restricted service.
+Set `OIDC_GATEWAY_ADMIN_ONLY=true` on its Shauth gateway to reject existing
+non-admin browser sessions as well. The switch is off for ordinary gateways.
+An ordinary developer or applicant cannot list the app in their catalog,
+request it or use an old approval. Reviewers can deny or revoke historical
+requests but cannot approve new ones. The issuer enforces authorization
+at login, consent, token issuance, refresh and native introspection.
+
+The only automated exception is a validation identity checked out by a
+running validation with a live lease. It keeps its developer role. The
+gateway bounds its session by the signed validation deadline. Existing
+gateway sessions default to having no validation exemption.

@@ -108,6 +108,9 @@ func (s *Server) accessRequests(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		for _, app := range apps {
+			if s.store.AdminOnly(app.OIDCClientID) {
+				continue
+			}
 			choices = append(choices, accessChoice{app.ID, app.Name, states[app.ID]})
 		}
 	}
@@ -115,7 +118,7 @@ func (s *Server) accessRequests(w http.ResponseWriter, r *http.Request) {
 		writeAdminAPIJSON(w, 200, map[string]any{"requests": requests, "apps": choices})
 		return
 	}
-	s.render(w, "access", s.view(r, "Application access", map[string]any{
+	s.render(w, r, "access", s.view(r, "Application access", map[string]any{
 		"SignedIn": true, "User": newUserRecord(user), "IsAdmin": user.Role == identity.RoleAdmin, "Review": admin,
 		"Requests": requests, "Choices": choices, "Done": noticeDone(r), "Scoped": user.Role == identity.RoleApplicant,
 	}))
@@ -126,6 +129,10 @@ func (s *Server) checkClient(w http.ResponseWriter, r *http.Request, user identi
 	if err != nil {
 		observe.Errorf("check application access: %v", err)
 		s.failPage(w, r, 500, "Could not check application access.")
+		return false
+	}
+	if !allowed && s.store.AdminOnly(client) {
+		s.failPage(w, r, http.StatusForbidden, "Only administrators can open this application.")
 		return false
 	}
 	if !allowed {

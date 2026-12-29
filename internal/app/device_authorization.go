@@ -27,7 +27,7 @@ func (s *Server) deviceAuthorization(w http.ResponseWriter, r *http.Request) {
 	if !deviceUserCode.MatchString(code) {
 		code = ""
 	}
-	s.render(w, "device-authorization", s.view(r, "Verify device code", map[string]any{
+	s.render(w, r, "device-authorization", s.view(r, "Verify device code", map[string]any{
 		"Challenge": challenge,
 		"UserCode":  code,
 	}))
@@ -64,5 +64,5 @@ func (s *Server) deviceAuthorizationPost(w http.ResponseWriter, r *http.Request)
 }
 
 func (s *Server) deviceAuthorizationDone(w http.ResponseWriter, r *http.Request) {
-	s.render(w, "device-authorization-done", s.view(r, "Return to your application", nil))
+	s.render(w, r, "device-authorization-done", s.view(r, "Return to your application", nil))
 }

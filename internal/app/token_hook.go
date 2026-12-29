@@ -106,14 +106,24 @@ func (s *Server) hydraTokenHook(w http.ResponseWriter, r *http.Request) {
 	// relies on, live in the same maps; they are carried over and only the
 	// identity claims Shauth owns are replaced.
 	claims := oidcIdentityClaims(user)
-	if user.Role == identity.RoleApplicant {
-		client := request.Request.ClientID
+	client := request.Request.ClientID
+	if user.Role == identity.RoleApplicant || s.store.AdminOnly(client) {
 		allowed, err := s.store.MayUseClient(r.Context(), user, client)
 		if err != nil || !allowed {
 			writeAdminAPIError(w, http.StatusForbidden, "application access is not active")
 			return
 		}
-		claims["role"] = identity.RoleDeveloper
+		if user.Role == identity.RoleApplicant {
+			claims["role"] = identity.RoleDeveloper
+		}
+		if user.Role == identity.RoleDeveloper {
+			deadline, err := s.store.ValidationDeadline(r.Context(), user)
+			if err != nil || deadline.IsZero() {
+				writeAdminAPIError(w, http.StatusForbidden, "validation session is unavailable")
+				return
+			}
+			claims["validation_until"] = deadline.Unix()
+		}
 	}
 	accessToken := maps.Clone(request.Session.Extra)
 	if accessToken == nil {
@@ -123,6 +133,8 @@ func (s *Server) hydraTokenHook(w http.ResponseWriter, r *http.Request) {
 	if idToken == nil {
 		idToken = map[string]any{}
 	}
+	delete(accessToken, "validation_until")
+	delete(idToken, "validation_until")
 	maps.Copy(accessToken, claims)
 	accessToken["sid"] = sid
 	maps.Copy(idToken, claims)

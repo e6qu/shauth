@@ -163,3 +163,7 @@ to the same app after a denial or revocation.
 Browser forms use the same permissions and decisions. Open `/access` to
 view or submit a request. Open `/admin/access` to review requests. The review
 form posts to `/admin/access/{id}`.
+
+The request list omits administrator-only clients. Historical requests
+carry an `admin_only` flag. Submitting or approving a restricted request is
+rejected. Browser language preferences do not change API keys or status codes.

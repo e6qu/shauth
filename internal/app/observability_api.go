@@ -389,7 +389,7 @@ func (s *Server) account(w http.ResponseWriter, r *http.Request) {
 	for _, session := range sessions {
 		records = append(records, ownSession{sessionRecord: newSessionRecord(session), Current: session.ID == current.ID})
 	}
-	s.render(w, "account", s.view(r, "Your account", map[string]any{
+	s.render(w, r, "account", s.view(r, "Your account", map[string]any{
 		"SignedIn": true, "IsAdmin": user.Role == identity.RoleAdmin, "Account": newUserRecord(user),
 		"Sessions": records, "Done": noticeDone(r), "Error": noticeError(r),
 		"Page": browserPage(r, page, len(records), total),
@@ -465,7 +465,7 @@ func (s *Server) adminAudit(w http.ResponseWriter, r *http.Request) {
 		observe.Errorf("name audit record accounts: %v", err)
 		names = map[string]string{}
 	}
-	s.render(w, "audit", s.view(r, "Audit record", map[string]any{
+	s.render(w, r, "audit", s.view(r, "Audit record", map[string]any{
 		"SignedIn": true, "IsAdmin": true, "Events": records, "Names": names,
 		"EventType": filter.EventType, "EventTypes": identity.AuditEventTypes,
 		"Filtered": filter.EventType != "" || filter.ActorUserID != "" || filter.SubjectUserID != "",

@@ -10,6 +10,7 @@
   <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="assets/shauth.css">
   <link rel="stylesheet" href="assets/tour.css">
+  <script src="assets/language.js"></script>
   <script src="assets/theme.js"></script>
   <script src="assets/tour.js" defer></script>
 </head>
@@ -23,7 +24,7 @@
         <a href="storybook/">Storybook</a>
         <a href="docs/">Docs</a>
         <a href="https://github.com/e6qu/shauth">GitHub</a>
-        <button class="theme-button" id="theme-toggle" type="button" hidden><span class="theme-symbol" aria-hidden="true">◐</span> Theme</button>
+        <label class="locale"><span class="sr-only">Language</span><select id="language-choice"><option value="auto">Automatic</option><option lang="en" value="en">English</option><option lang="ru" value="ru">Русский</option></select></label><button class="theme-button" id="theme-toggle" type="button" hidden><span class="theme-symbol" aria-hidden="true">◐</span> Theme</button>
       </nav>
     </div>
   </header>

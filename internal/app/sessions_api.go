@@ -133,7 +133,7 @@ func (s *Server) adminSessions(w http.ResponseWriter, r *http.Request) {
 	if filter.ActiveOnly {
 		state = "active"
 	}
-	s.render(w, "sessions-all", s.view(r, "Signed-in sessions", map[string]any{
+	s.render(w, r, "sessions-all", s.view(r, "Signed-in sessions", map[string]any{
 		"SignedIn": true, "IsAdmin": true, "Sessions": sessions, "State": state,
 		// Ending a session returns to this exact view, filter and page.
 		"ReturnTo": r.URL.RequestURI(),

@@ -5,6 +5,8 @@ package gateway
 
 import (
 	"context"
+	"encoding/base64"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -118,5 +120,63 @@ func TestGatewayKeepsSessionsThroughAStoreOutage(t *testing.T) {
 	}
 	if cookies := outage.Header().Values("Set-Cookie"); len(cookies) != 0 {
 		t.Fatalf("a store outage cleared the session cookie: %q", cookies)
+	}
+}
+
+func TestRestrictedGatewayRechecksExistingSessions(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	pool, err := pgxpool.New(ctx, os.Getenv("SHAUTH_ACCEPTANCE_DATABASE_URL"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	if err := Migrate(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	issuer, err := url.Parse("https://auth.example.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, err := randomUUID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := NewStore(pool, client, issuer.String(), "admin-access-acceptance", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if _, err := pool.Exec(ctx, "DELETE FROM oidc_gateway_sessions WHERE client_id=$1", client); err != nil {
+			t.Error(err)
+		}
+	}()
+	now := time.Now()
+	server := &Server{store: store, config: Config{ClientID: client, Issuer: issuer, AdminOnly: true}, now: func() time.Time { return now }}
+	for _, tc := range []struct {
+		role                string
+		validation, allowed bool
+	}{{"admin", false, true}, {"developer", false, false}, {"developer", true, true}} {
+		id, err := randomUUID()
+		if err != nil {
+			t.Fatal(err)
+		}
+		token, err := randomBytes(32)
+		if err != nil {
+			t.Fatal(err)
+		}
+		current := Session{ID: id, Subject: id, ProviderSessionID: id, Username: "access", Email: "access@example.test", Role: tc.role, Validation: tc.validation, ExpiresAt: now.Add(time.Minute)}
+		if err := store.Create(ctx, current, token, now); err != nil {
+			t.Fatal(err)
+		}
+		r := httptest.NewRequest(http.MethodGet, "https://app.example.test/", nil)
+		r.AddCookie(&http.Cookie{Name: server.sessionCookieName(), Value: base64.RawURLEncoding.EncodeToString(token)})
+		if _, _, err := server.currentSession(r); tc.allowed && err != nil || !tc.allowed && !errors.Is(err, errNoSession) {
+			t.Fatalf("session for %v: %v", tc, err)
+		}
+		now = now.Add(2 * time.Minute)
+		if _, _, err := server.currentSession(r); !errors.Is(err, errNoSession) {
+			t.Fatal("expired session accepted", err)
+		}
 	}
 }

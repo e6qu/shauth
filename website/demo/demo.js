@@ -11,7 +11,7 @@ let userQuery = '', userRole = 'all', sessionFilter = 'active';
 try { const saved = localStorage.getItem(storageKey); state = saved ? validateState(JSON.parse(saved)) : initialState(); } catch (error) { storageError = error; }
 const currentSession = () => state.sessions.find(session => session.id === currentSessionId);
 const user = id => state.users.find(person => person.id === id);
-const date = value => new Date(value).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+const date = value => new Date(value).toLocaleString(document.documentElement.lang, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 const attr = (action, id = '') => `data-action="${action}"${id ? ` data-id="${e(id)}"` : ''}`;
 const field = (id, label, input, hint = '') => `<div class="field"><label for="${id}">${label}</label>${input}${hint ? `<span class="field-help">${hint}</span>` : ''}</div>`;
 const roles = selected => ['developer', 'admin'].map(role => `<option value="${role}"${role === selected ? ' selected' : ''}>${role === 'admin' ? 'Administrator' : 'Developer'}</option>`).join('');
@@ -70,7 +70,9 @@ function render() {
   if (storageError) { main.innerHTML = `<section class="card"><h1>Reset saved demo data</h1>${notice(storageError.message, 'danger')}<p>${button({ label: 'Reset demo data', attrs: attr('reset') })}</p></section>`; return; }
   const views = { apps: renderApps, users: renderUsers, invitations: renderInvitations, sessions: renderSessions, audit: renderAudit };
   main.innerHTML = notification() + (!currentSession().active ? signedOut() : route.startsWith('app/') ? renderApp(route.slice(4)) : (views[route] || renderApps)());
-  document.title = `${!currentSession().active ? 'Signed out' : routes.find(([id]) => id === section)?.[1] || 'Apps'} · Shauth demo`;
+  document.title = document.documentElement.lang === 'ru'
+    ? 'Демонстрация Shauth'
+    : `${!currentSession().active ? 'Signed out' : routes.find(([id]) => id === section)?.[1] || 'Apps'} · Shauth demo`;
 }
 function showDialog(title, body, label, callback, destructive = false) {
   returnFocus = document.activeElement;

@@ -196,7 +196,17 @@ const (
 	ValidationFailed     = "failed"
 )
 
-type Store struct{ pool *pgxpool.Pool }
+type Store struct {
+	pool      *pgxpool.Pool
+	adminOnly []string
+}
+
+// WithAdminOnlyClients returns a policy-bound store sharing the connection pool.
+func (s *Store) WithAdminOnlyClients(ids []string) *Store {
+	return &Store{pool: s.pool, adminOnly: append([]string{}, ids...)}
+}
+
+func (s *Store) AdminOnly(client string) bool { return slices.Contains(s.adminOnly, client) }
 
 const bootstrapManagedAppsLockID int64 = 0x5348415554484150
 
@@ -208,7 +218,7 @@ func NewStore(pool *pgxpool.Pool) (*Store, error) {
 	if pool == nil {
 		return nil, fmt.Errorf("identity store requires a PostgreSQL pool")
 	}
-	return &Store{pool: pool}, nil
+	return &Store{pool: pool, adminOnly: []string{}}, nil
 }
 
 func (s *Store) Ping(ctx context.Context) error { return s.pool.Ping(ctx) }

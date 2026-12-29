@@ -92,6 +92,18 @@ await new Promise((resolve, reject) => {
 
 const browser = await chromium.launch({ headless: true });
 try {
+  const guest = await browser.newPage({locale: "ru-RU", viewport: {width: 390, height: 844}});
+  await guest.goto(issuer + "/login?next=/access");
+  assert.equal(await guest.locator("html").getAttribute("lang"), "ru");
+  await guest.getByRole("link", {name: "Запросить доступ через GitHub"}).waitFor();
+  assert.ok(await guest.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  for (const [choice, lang] of [["en","en"],["ru","ru"],["auto","ru"]]) {
+    await guest.locator("select[name=language]").selectOption(choice);
+    await Promise.all([guest.waitForNavigation(), guest.locator(".locale button").click()]);
+    assert.equal(new URL(guest.url()).searchParams.get("next"), "/access");
+    assert.equal(await guest.locator("html").getAttribute("lang"), lang);
+  }
+  await guest.close();
   const page = await browser.newPage();
   const browserErrors = [];
   const browserAssets = [];

@@ -313,6 +313,7 @@ type Server struct {
 	entraVerify      *oidc.IDTokenVerifier
 	httpClient       *http.Client
 	templates        *template.Template
+	russianPages     *template.Template
 	hydraPublic      *httputil.ReverseProxy
 	mailer           mailer.Invitations
 	managedApps      *managedapps.Controller
@@ -322,6 +323,7 @@ type Server struct {
 }
 
 func New(cfg config.Config, store *identity.Store) (*Server, error) {
+	store = store.WithAdminOnlyClients(cfg.AdminOnlyClients)
 	outboundClient := &http.Client{Timeout: outboundRequestTimeout}
 	client, err := githubapi.NewClient(outboundClient, githubapi.WithAccountLookupToken(cfg.GitHubAccountLookupToken))
 	if err != nil {
@@ -332,13 +334,17 @@ func New(cfg config.Config, store *identity.Store) (*Server, error) {
 	if err != nil {
 		return nil, fmt.Errorf("parse templates: %w", err)
 	}
+	russianPages, err := template.New("pages").Funcs(localizedHelpers("ru")).Parse(pageTemplates)
+	if err != nil {
+		return nil, fmt.Errorf("parse Russian pages: %w", err)
+	}
 	inviter, err := mailer.NewSES(context.Background(), cfg.SESRegion, cfg.InvitationEmailFrom)
 	if err != nil {
 		return nil, err
 	}
 	appController := managedapps.New()
 	proxy := newHydraPublicProxy(cfg.HydraPublicURL, cfg.NativeOAuthClients...)
-	server := &Server{config: cfg, store: store, github: client, httpClient: outboundClient, templates: templates, hydraPublic: proxy, mailer: inviter, managedApps: appController, monitoringClient: monitoring.NewClient(), traffic: newTraffic(), oauth: &oauth2.Config{ClientID: cfg.GitHubClientID, ClientSecret: cfg.GitHubClientSecret, Endpoint: oauthgithub.Endpoint, RedirectURL: callback, Scopes: []string{"read:user", "user:email", "read:org"}}}
+	server := &Server{config: cfg, store: store, github: client, httpClient: outboundClient, templates: templates, russianPages: russianPages, hydraPublic: proxy, mailer: inviter, managedApps: appController, monitoringClient: monitoring.NewClient(), traffic: newTraffic(), oauth: &oauth2.Config{ClientID: cfg.GitHubClientID, ClientSecret: cfg.GitHubClientSecret, Endpoint: oauthgithub.Endpoint, RedirectURL: callback, Scopes: []string{"read:user", "user:email", "read:org"}}}
 	proxy.ErrorHandler = func(w http.ResponseWriter, r *http.Request, err error) {
 		observe.Errorf("proxy Hydra public request %s: %v", r.URL.Path, err)
 		server.failPage(w, r, http.StatusBadGateway, "The authorization provider is unavailable. Please try signing in again shortly.")
@@ -527,6 +533,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("/userinfo", s.hydraPublic)
 	mux.HandleFunc("GET /{$}", s.home)
 	mux.HandleFunc("GET /apps", s.apps)
+	mux.HandleFunc("POST /language", s.changeLanguage)
 	mux.HandleFunc("GET /access", s.accessRequests)
 	mux.HandleFunc("POST /access", s.accessRequests)
 	mux.HandleFunc("GET /admin/access", s.accessRequests)
@@ -680,8 +687,11 @@ func serveThemeScript(w http.ResponseWriter, _ *http.Request) {
 	// so the control shows the right one before this script runs and no
 	// markup is assembled in the browser.
 	_, _ = w.Write([]byte(`!function(){try{var root=document.documentElement,stored=localStorage.getItem("shauth-theme");if(stored==="light"||stored==="dark"){root.dataset.theme=stored}
-function setup(){var button=document.getElementById("theme-toggle");if(!button)return;var order=["system","light","dark"],names={system:"follow the system theme",light:"light mode",dark:"dark mode"};
-function label(){var mode=root.dataset.theme||"system",next=order[(order.indexOf(mode)+1)%order.length];button.setAttribute("aria-label","Theme: "+names[mode]+". Switch to "+names[next]+".")}
+function setup(){
+if(root.dataset.region==="true"&&navigator.cookieEnabled&&/^(Europe\/(Moscow|Samara|Volgograd|Astrakhan|Saratov|Kirov|Ulyanovsk|Kaliningrad)|Asia\/(Yekaterinburg|Omsk|Novosibirsk|Barnaul|Tomsk|Novokuznetsk|Krasnoyarsk|Irkutsk|Chita|Yakutsk|Vladivostok|Magadan|Sakhalin|Kamchatka|Anadyr|Khandyga|Ust-Nera|Srednekolymsk))$/.test(Intl.DateTimeFormat().resolvedOptions().timeZone)){document.cookie="shauth_region=RU; Path=/; SameSite=Lax"+(location.protocol==="https:"?"; Secure":"");if(document.cookie.split("; ").includes("shauth_region=RU")){location.reload();return}}
+var button=document.getElementById("theme-toggle");if(!button)return;var order=["system","light","dark"],names={system:"follow the system theme",light:"light mode",dark:"dark mode"};
+var ru=root.lang==="ru";if(ru)names={system:"системная",light:"светлая",dark:"тёмная"};
+function label(){var mode=root.dataset.theme||"system",next=order[(order.indexOf(mode)+1)%order.length];button.setAttribute("aria-label",ru?"Тема — "+names[mode]+". Следующая — "+names[next]+".":"Theme: "+names[mode]+". Switch to "+names[next]+".")}
 button.addEventListener("click",function(){var mode=root.dataset.theme||"system",next=order[(order.indexOf(mode)+1)%order.length];root.dataset.theme=next;if(next==="system"){localStorage.removeItem("shauth-theme")}else{localStorage.setItem("shauth-theme",next)}label()});label()}
 if(document.readyState==="loading"){document.addEventListener("DOMContentLoaded",setup)}else{setup()}}catch(error){}}();`))
 	// A destructive action asks first. The confirmation is attached by
@@ -826,7 +836,7 @@ func (s *Server) notFound(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) home(w http.ResponseWriter, r *http.Request) {
 	user, _, err := s.current(r)
-	s.render(w, "home", s.view(r, "Home", map[string]any{"User": newUserRecord(user), "SignedIn": err == nil, "IsAdmin": err == nil && user.Role == identity.RoleAdmin}))
+	s.render(w, r, "home", s.view(r, "Home", map[string]any{"User": newUserRecord(user), "SignedIn": err == nil, "IsAdmin": err == nil && user.Role == identity.RoleAdmin}))
 }
 func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	next := relativeNext(r.URL.Query().Get("next"))
@@ -842,13 +852,13 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		if isOIDCNext(next) {
 			allowOIDCFormAction(w)
 		}
-		s.render(w, "login", s.view(r, "Sign in again", map[string]any{"Next": next, "Reauthenticate": true, "Username": user.Username, "EntraEnabled": s.entraOAuth != nil, "SignedIn": false}))
+		s.render(w, r, "login", s.view(r, "Sign in again", map[string]any{"Next": next, "Reauthenticate": true, "Username": user.Username, "EntraEnabled": s.entraOAuth != nil, "SignedIn": false}))
 		return
 	}
 	if isOIDCNext(next) {
 		allowOIDCFormAction(w)
 	}
-	s.render(w, "login", s.view(r, "Sign in", map[string]any{"Next": next, "Error": noticeError(r), "EntraEnabled": s.entraOAuth != nil, "SignedIn": false}))
+	s.render(w, r, "login", s.view(r, "Sign in", map[string]any{"Next": next, "Error": noticeError(r), "EntraEnabled": s.entraOAuth != nil, "SignedIn": false}))
 }
 func (s *Server) passwordLogin(w http.ResponseWriter, r *http.Request) {
 	if err := r.ParseForm(); err != nil {
@@ -873,7 +883,7 @@ func (s *Server) passwordLogin(w http.ResponseWriter, r *http.Request) {
 			allowOIDCFormAction(w)
 		}
 		w.WriteHeader(http.StatusTooManyRequests)
-		s.render(w, "login", s.view(r, "Sign in", map[string]any{
+		s.render(w, r, "login", s.view(r, "Sign in", map[string]any{
 			"Error": fmt.Sprintf("Too many unsuccessful sign-in attempts. Wait up to %d minutes and try again, or use another sign-in method.", int(identity.PasswordFailureWindow/time.Minute)),
 			"Next":  next, "Username": username, "EntraEnabled": s.entraOAuth != nil, "SignedIn": false,
 		}))
@@ -892,7 +902,7 @@ func (s *Server) passwordLogin(w http.ResponseWriter, r *http.Request) {
 		if isOIDCNext(next) {
 			allowOIDCFormAction(w)
 		}
-		s.render(w, "login", s.view(r, "Sign in", map[string]any{
+		s.render(w, r, "login", s.view(r, "Sign in", map[string]any{
 			"Error": "Invalid username or password.", "CredentialError": true, "Next": next, "Username": username,
 			"EntraEnabled": s.entraOAuth != nil, "SignedIn": false,
 		}))
@@ -943,7 +953,7 @@ func (s *Server) logoutConfirm(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Security-Policy", strings.Replace(baseContentSecurityPolicy, "form-action 'self'", "form-action 'self' "+target.Scheme+"://"+target.Host, 1))
 		}
 	}
-	s.render(w, "logout", s.view(r, "Sign out", map[string]any{"SignedIn": err == nil, "User": newUserRecord(user), "IsAdmin": err == nil && user.Role == identity.RoleAdmin, "App": app}))
+	s.render(w, r, "logout", s.view(r, "Sign out", map[string]any{"SignedIn": err == nil, "User": newUserRecord(user), "IsAdmin": err == nil && user.Role == identity.RoleAdmin, "App": app}))
 }
 
 func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
@@ -1022,7 +1032,7 @@ func (s *Server) signedOut(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	s.render(w, "signed-out", s.view(r, "Signed out", map[string]any{"SignedIn": false}))
+	s.render(w, r, "signed-out", s.view(r, "Signed out", map[string]any{"SignedIn": false}))
 }
 
 func (s *Server) logoutComplete(w http.ResponseWriter, r *http.Request) {
@@ -1098,7 +1108,7 @@ func (s *Server) upstreamSignInCancelled(w http.ResponseWriter, r *http.Request,
 		allowOIDCFormAction(w)
 	}
 	w.WriteHeader(http.StatusUnauthorized)
-	s.render(w, "login", s.view(r, "Sign in", map[string]any{"Next": next, "Error": message, "EntraEnabled": s.entraOAuth != nil, "SignedIn": false}))
+	s.render(w, r, "login", s.view(r, "Sign in", map[string]any{"Next": next, "Error": message, "EntraEnabled": s.entraOAuth != nil, "SignedIn": false}))
 }
 func (s *Server) githubCallback(w http.ResponseWriter, r *http.Request) {
 	state := r.URL.Query().Get("state")
@@ -1456,7 +1466,7 @@ func (s *Server) hydraConsent(w http.ResponseWriter, r *http.Request) {
 	if application == "" {
 		application = consent.ClientID
 	}
-	s.render(w, "consent", s.view(r, "Authorize application", map[string]any{"Challenge": challenge, "Scopes": describeScopes(consent.Scopes), "Application": application, "ClientID": consent.ClientID, "SignedIn": true, "User": newUserRecord(user), "IsAdmin": user.Role == identity.RoleAdmin}))
+	s.render(w, r, "consent", s.view(r, "Authorize application", map[string]any{"Challenge": challenge, "Scopes": describeScopes(consent.Scopes), "Application": application, "ClientID": consent.ClientID, "SignedIn": true, "User": newUserRecord(user), "IsAdmin": user.Role == identity.RoleAdmin}))
 }
 
 // consentSubjectMismatch explains a consent challenge that belongs to a
@@ -1523,7 +1533,7 @@ func (s *Server) hydraError(w http.ResponseWriter, r *http.Request) {
 		message = "The authorization service is temporarily unavailable. Please try again shortly."
 	}
 	w.WriteHeader(http.StatusBadRequest)
-	s.render(w, "oauth-error", s.view(r, "Authorization error", map[string]any{"Code": code, "Message": message}))
+	s.render(w, r, "oauth-error", s.view(r, "Authorization error", map[string]any{"Code": code, "Message": message}))
 }
 func (s *Server) hydraConsentAccept(w http.ResponseWriter, r *http.Request) {
 	user, session, err := s.current(r)
@@ -1858,7 +1868,7 @@ func (s *Server) admin(w http.ResponseWriter, r *http.Request) {
 	if !s.requireAdmin(w, r) {
 		return
 	}
-	s.render(w, "admin", s.view(r, "Administration", map[string]any{"SignedIn": true, "IsAdmin": true}))
+	s.render(w, r, "admin", s.view(r, "Administration", map[string]any{"SignedIn": true, "IsAdmin": true}))
 }
 
 func (s *Server) adminConnectors(w http.ResponseWriter, r *http.Request) {
@@ -1873,7 +1883,7 @@ func (s *Server) adminConnectors(w http.ResponseWriter, r *http.Request) {
 		s.failPage(w, r, http.StatusInternalServerError, "The identity sources could not be loaded.")
 		return
 	}
-	s.render(w, "connectors", s.view(r, "Identity sources", map[string]any{
+	s.render(w, r, "connectors", s.view(r, "Identity sources", map[string]any{
 		"SignedIn": true, "IsAdmin": true, "Connectors": s.connectors(), "GitHubRuleCount": len(mappings),
 	}))
 }
@@ -2033,7 +2043,7 @@ func (s *Server) catalogFor(ctx context.Context, user identity.User) ([]managedA
 		if err != nil {
 			return nil, err
 		}
-		apps = slices.DeleteFunc(apps, func(app identity.ManagedApp) bool { return !approved[app.ID] })
+		apps = slices.DeleteFunc(apps, func(app identity.ManagedApp) bool { return !approved[app.ID] || s.store.AdminOnly(app.OIDCClientID) })
 		validations, err := s.store.LatestAppValidationRuns(ctx)
 		if err != nil {
 			return nil, err
@@ -2043,6 +2053,15 @@ func (s *Server) catalogFor(ctx context.Context, user identity.User) ([]managedA
 	apps, err := s.appViews(ctx)
 	if err != nil {
 		return nil, err
+	}
+	if role != identity.RoleAdmin && len(s.config.AdminOnlyClients) > 0 {
+		deadline, err := s.store.ValidationDeadline(ctx, user)
+		if err != nil {
+			return nil, err
+		}
+		if deadline.IsZero() {
+			apps = slices.DeleteFunc(apps, func(app managedAppView) bool { return s.store.AdminOnly(app.OIDCClientID) })
+		}
 	}
 	for i := range apps {
 		apps[i].Operator = role == identity.RoleAdmin
@@ -2068,7 +2087,7 @@ func (s *Server) apps(w http.ResponseWriter, r *http.Request) {
 		apps[index].CSRF = token
 		apps[index].ReturnTo = "/apps"
 	}
-	s.render(w, "apps", s.view(r, "Apps", map[string]any{"SignedIn": true, "User": newUserRecord(user), "Apps": apps, "IsAdmin": user.Role == identity.RoleAdmin, "Error": noticeError(r), "Done": noticeDone(r)}))
+	s.render(w, r, "apps", s.view(r, "Apps", map[string]any{"SignedIn": true, "User": newUserRecord(user), "Apps": apps, "IsAdmin": user.Role == identity.RoleAdmin, "Error": noticeError(r), "Done": noticeDone(r)}))
 }
 
 func (s *Server) appValidationStatus(w http.ResponseWriter, r *http.Request) {
@@ -2106,7 +2125,7 @@ func (s *Server) appValidationStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	view.NeedsPoll = validationNeedsPoll(view.FromShauth) || validationNeedsPoll(view.FromApp)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if err := s.templates.ExecuteTemplate(w, "app-validation-results", view); err != nil {
+	if err := s.pagesFor(r).ExecuteTemplate(w, "app-validation-results", view); err != nil {
 		observe.Errorf("render application validation status: %v", err)
 	}
 }
@@ -2148,7 +2167,7 @@ func (s *Server) renderAdminAppsForm(w http.ResponseWriter, r *http.Request, sta
 	if status != http.StatusOK {
 		w.WriteHeader(status)
 	}
-	s.render(w, "admin-apps", s.view(r, "Connected apps", map[string]any{
+	s.render(w, r, "admin-apps", s.view(r, "Connected apps", map[string]any{
 		"SignedIn": true, "IsAdmin": true, "Apps": apps,
 		"Error": message, "ErrorField": errorField, "Done": noticeDone(r), "Form": form,
 	}))
@@ -2600,7 +2619,7 @@ func (s *Server) validatorCreateBrowserBootstraps(w http.ResponseWriter, r *http
 
 func (s *Server) validatorBootstrapPage(w http.ResponseWriter, r *http.Request) {
 	noStore(w)
-	s.render(w, "validator-bootstrap", s.view(r, "Validation session", map[string]any{"SignedIn": false}))
+	s.render(w, r, "validator-bootstrap", s.view(r, "Validation session", map[string]any{"SignedIn": false}))
 }
 
 func (s *Server) validatorBootstrapConsume(w http.ResponseWriter, r *http.Request) {
@@ -2699,7 +2718,7 @@ func (s *Server) renderOIDCClientsForm(w http.ResponseWriter, r *http.Request, s
 	if status != http.StatusOK {
 		w.WriteHeader(status)
 	}
-	s.render(w, "oidc-clients", s.view(r, "OAuth clients", map[string]any{
+	s.render(w, r, "oidc-clients", s.view(r, "OAuth clients", map[string]any{
 		"SignedIn": true, "IsAdmin": true, "Clients": clients,
 		"Error": message, "ErrorField": errorField, "Done": noticeDone(r), "Form": form,
 	}))
@@ -2815,7 +2834,7 @@ func (s *Server) renderSessionPolicyForm(w http.ResponseWriter, r *http.Request,
 	if status != http.StatusOK {
 		w.WriteHeader(status)
 	}
-	s.render(w, "session-policy", s.view(r, "Session time limits", map[string]any{
+	s.render(w, r, "session-policy", s.view(r, "Session time limits", map[string]any{
 		"SignedIn": true, "IsAdmin": true, "Policy": policy, "Values": values,
 		"Error": message, "Done": noticeDone(r),
 	}))
@@ -3327,7 +3346,7 @@ func (s *Server) renderGitHubMappings(w http.ResponseWriter, r *http.Request, st
 	if status != http.StatusOK {
 		w.WriteHeader(status)
 	}
-	s.render(w, "github-mappings", s.view(r, "GitHub access rules", map[string]any{
+	s.render(w, r, "github-mappings", s.view(r, "GitHub access rules", map[string]any{
 		"SignedIn": true, "IsAdmin": true, "Mappings": records,
 		"Error": message, "Done": noticeDone(r), "Form": form,
 	}))
@@ -3391,7 +3410,7 @@ func (s *Server) renderUsers(w http.ResponseWriter, r *http.Request, status int,
 	if status != http.StatusOK {
 		w.WriteHeader(status)
 	}
-	s.render(w, "users", s.view(r, "Users and local accounts", map[string]any{
+	s.render(w, r, "users", s.view(r, "Users and local accounts", map[string]any{
 		"SignedIn": true, "IsAdmin": true, "Users": records, "Query": query,
 		"Error": message, "Done": noticeDone(r), "Form": form,
 		"Page": browserPage(r, page, len(records), total),
@@ -3418,7 +3437,7 @@ func (s *Server) adminCreateUser(w http.ResponseWriter, r *http.Request) {
 			// region; the operator's typed values stay where they are.
 			w.Header().Set("HX-Retarget", "#user-create-feedback")
 			w.Header().Set("HX-Reswap", "innerHTML")
-			s.render(w, "user-create-rejected", message)
+			s.render(w, r, "user-create-rejected", message)
 			return
 		}
 		// Without HTMX, the page is drawn again with the reason and the
@@ -3427,7 +3446,7 @@ func (s *Server) adminCreateUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Header.Get("HX-Request") == "true" {
-		s.render(w, "user-created", newUserRecord(user))
+		s.render(w, r, "user-created", newUserRecord(user))
 		return
 	}
 	s.redirectWithNotice(w, r, "/admin/users", false, "Created the account "+user.Username+".")
@@ -3492,7 +3511,7 @@ func (s *Server) renderInvitations(w http.ResponseWriter, r *http.Request, statu
 	if status != http.StatusOK {
 		w.WriteHeader(status)
 	}
-	s.render(w, "invitations", s.view(r, "Invitations", map[string]any{
+	s.render(w, r, "invitations", s.view(r, "Invitations", map[string]any{
 		"SignedIn": true, "IsAdmin": true, "Invitations": records, "Form": form,
 		"Error": message, "Done": noticeDone(r),
 		"Page": browserPage(r, page, len(records), total),
@@ -3549,7 +3568,7 @@ func (s *Server) acceptInvitation(w http.ResponseWriter, r *http.Request) {
 		s.failPage(w, r, http.StatusGone, invitationRejection(state))
 		return
 	}
-	s.render(w, "accept-invitation", s.view(r, "Accept your invitation", map[string]any{"Token": token, "SignedIn": false}))
+	s.render(w, r, "accept-invitation", s.view(r, "Accept your invitation", map[string]any{"Token": token, "SignedIn": false}))
 }
 
 // invitationRejection explains why a link cannot be used, so the recipient
@@ -3584,7 +3603,7 @@ func (s *Server) acceptInvitationPost(w http.ResponseWriter, r *http.Request) {
 		}
 		_, message := describeOperationFailure("accept invitation", err)
 		w.WriteHeader(http.StatusBadRequest)
-		s.render(w, "accept-invitation", s.view(r, "Accept your invitation", map[string]any{
+		s.render(w, r, "accept-invitation", s.view(r, "Accept your invitation", map[string]any{
 			"Token": token, "SignedIn": false, "Error": message, "Username": r.Form.Get("username"),
 		}))
 		return
@@ -3635,7 +3654,7 @@ func (s *Server) adminApp(w http.ResponseWriter, r *http.Request) {
 		for _, run := range history {
 			records = append(records, newValidationStatusRecord(run))
 		}
-		s.render(w, "admin-app", s.view(r, views[index].Name, map[string]any{
+		s.render(w, r, "admin-app", s.view(r, views[index].Name, map[string]any{
 			"SignedIn": true, "IsAdmin": true, "App": views[index], "History": records,
 			"Done": noticeDone(r), "Error": noticeError(r),
 		}))
@@ -3674,7 +3693,7 @@ func (s *Server) adminUserSessions(w http.ResponseWriter, r *http.Request) {
 		records = append(records, newSessionRecord(session))
 		hasActive = hasActive || session.Active
 	}
-	s.render(w, "sessions", s.view(r, user.Username+" · sessions", map[string]any{
+	s.render(w, r, "sessions", s.view(r, user.Username+" · sessions", map[string]any{
 		"SignedIn": true, "IsAdmin": true, "Sessions": records, "UserID": userID, "HasActive": hasActive,
 		"Account": newUserRecord(user), "Error": noticeError(r), "Done": noticeDone(r),
 		"Page": browserPage(r, page, len(records), total),
@@ -3889,7 +3908,7 @@ func (s *Server) monitoring(w http.ResponseWriter, r *http.Request) {
 	} else {
 		data["Metrics"] = metrics
 	}
-	s.render(w, "monitoring", s.view(r, "Monitoring", data))
+	s.render(w, r, "monitoring", s.view(r, "Monitoring", data))
 }
 func (s *Server) hydraReady(ctx context.Context) bool {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
@@ -4189,6 +4208,8 @@ func (s *Server) view(r *http.Request, title string, data map[string]any) map[st
 	if data == nil {
 		data = map[string]any{}
 	}
+	_, data["Preference"], data["DetectRegion"] = s.locale(r)
+	data["LanguageReturn"] = languageReturn(r)
 	data["Title"] = title
 	data["CSRF"] = csrfToken(r)
 	// Outcome messages come from many code paths, some phrased as fragments
@@ -4260,6 +4281,9 @@ func browserPage(r *http.Request, page identity.Page, returned, total int) pageV
 
 func templateHelpers() template.FuncMap {
 	return template.FuncMap{
+		"language": func() string { return "en" },
+		"tr":       func(text string) string { return text },
+		"label":    func(value any) string { return fmt.Sprint(value) },
 		// Stored values shown as the interface names them everywhere.
 		"roleLabel": func(role any) string {
 			switch fmt.Sprint(role) {
@@ -4344,10 +4368,10 @@ func templateHelpers() template.FuncMap {
 	}
 }
 
-func (s *Server) render(w http.ResponseWriter, name string, data any) {
+func (s *Server) render(w http.ResponseWriter, r *http.Request, name string, data any) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	var page bytes.Buffer
-	if err := s.templates.ExecuteTemplate(&page, name, data); err != nil {
+	if err := s.pagesFor(r).ExecuteTemplate(&page, name, data); err != nil {
 		observe.Errorf("render %s: %v", name, err)
 		http.Error(w, "page rendering failed", http.StatusInternalServerError)
 		return
@@ -4369,11 +4393,11 @@ func (s *Server) failPage(w http.ResponseWriter, r *http.Request, status int, me
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	var page bytes.Buffer
 	heading := errorHeading(status)
-	data := s.view(r, heading, map[string]any{"Status": status, "StatusText": heading, "Message": asSentence(message)})
+	data := s.view(r, heading, map[string]any{"Status": status, "StatusText": heading, "Message": asSentence(message), "RequestAccess": status == http.StatusForbidden && r.URL.Path == "/oauth/github/callback"})
 	if next, ok := r.Context().Value(signInRetryKey{}).(string); ok && next != "" && next != "/" {
 		data["SignInNext"] = next
 	}
-	if err := s.templates.ExecuteTemplate(&page, "error", data); err != nil {
+	if err := s.pagesFor(r).ExecuteTemplate(&page, "error", data); err != nil {
 		observe.Errorf("render error page: %v", err)
 		http.Error(w, message, status)
 		return
