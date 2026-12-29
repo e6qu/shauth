@@ -137,8 +137,8 @@ func (s *Store) DecideAccess(ctx context.Context, adminID, id, decision string) 
 }
 
 func (s *Store) AccessRequests(ctx context.Context, userID string, admin bool) ([]AppAccess, error) {
-	rows, err := s.db(ctx).Query(ctx, `SELECT r.id::text,u.id::text,u.username,COALESCE(u.github_login,''),u.email,
- a.id::text,a.name,r.status,r.requested_at,r.decided_at,a.oidc_client_id=ANY($3::text[]) AS admin_only
+	rows, err := s.db(ctx).Query(ctx, `SELECT r.id::text AS id,u.id::text AS user_id,u.username,COALESCE(u.github_login,'') AS github_login,u.email,
+ a.id::text AS app_id,a.name AS app,r.status,r.requested_at,r.decided_at,a.oidc_client_id=ANY($3::text[]) AS admin_only
  FROM app_access_requests r JOIN users u ON u.id=r.user_id JOIN managed_apps a ON a.id=r.app_id AND a.oidc_client_id=r.client_id
  WHERE r.user_id=$1::uuid OR ($2 AND EXISTS(SELECT 1 FROM users WHERE id=$1::uuid AND role='admin' AND disabled_at IS NULL))
  ORDER BY CASE r.status WHEN 'pending' THEN 0 WHEN 'approved' THEN 1 ELSE 2 END,r.requested_at DESC`, userID, admin, s.adminOnly)
@@ -146,5 +146,5 @@ func (s *Store) AccessRequests(ctx context.Context, userID string, admin bool) (
 		return nil, err
 	}
 	defer rows.Close()
-	return pgx.CollectRows(rows, pgx.RowToStructByPos[AppAccess])
+	return pgx.CollectRows(rows, pgx.RowToStructByName[AppAccess])
 }

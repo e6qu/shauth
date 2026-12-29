@@ -7,12 +7,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/e6qu/shauth/internal/identity"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
+
+	"github.com/e6qu/shauth/internal/identity"
 )
 
 func TestAccessRequestBoundaries(t *testing.T) {
@@ -110,6 +111,18 @@ func TestAccessRequestBoundaries(t *testing.T) {
 
 	req, err := s.RequestAccess(ctx, visitor.ID, apps[0])
 	must(err)
+	for _, tc := range []struct {
+		db                *identity.Store
+		viewer            identity.User
+		review, adminOnly bool
+	}{{s, visitor, false, false}, {restricted, admin, true, true}} {
+		rows, err := tc.db.AccessRequests(ctx, tc.viewer.ID, tc.review)
+		must(err)
+		if len(rows) != 1 || rows[0].ID != req || rows[0].UserID != visitor.ID || rows[0].AppID != apps[0] || rows[0].Status != "pending" || rows[0].AdminOnly != tc.adminOnly {
+			t.Fatalf("incorrect request list for reviewer=%t", tc.review)
+		}
+	}
+	get(raw, "/api/v1/access", 200)
 	may(visitor, "access-0", false)
 	for _, id := range []string{visitor.ID, dev.ID, outsider.ID} {
 		if _, err = s.DecideAccess(ctx, id, req, "approved"); !errors.Is(err, identity.ErrAccessState) {
