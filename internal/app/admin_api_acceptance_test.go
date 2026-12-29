@@ -78,6 +78,7 @@ func newAdminAPIAcceptanceService(t *testing.T) (*pgxpool.Pool, *Server, *identi
 		CREATE TABLE %[1]s.session_policy (LIKE public.session_policy INCLUDING ALL);
 		CREATE TABLE %[1]s.hydra_login_sessions (LIKE public.hydra_login_sessions INCLUDING ALL);
 		CREATE TABLE %[1]s.managed_apps (LIKE public.managed_apps INCLUDING ALL);
+        CREATE TABLE %[1]s.app_access_requests (LIKE public.app_access_requests INCLUDING ALL);
 		CREATE TABLE %[1]s.app_validation_runs (LIKE public.app_validation_runs INCLUDING ALL);
 		CREATE TABLE %[1]s.audit_events (LIKE public.audit_events INCLUDING ALL);
 		CREATE TABLE %[1]s.logout_correlation_grants (LIKE public.logout_correlation_grants INCLUDING ALL);

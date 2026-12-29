@@ -19,7 +19,7 @@ import (
 // refresh. The answer must follow the account as it is now, not as it was at
 // consent, and must keep the claims Hydra itself put in the token.
 func TestTokenHookReissuesCurrentClaimsAndRefusesDisabledAccounts(t *testing.T) {
-	_, handler, store := newAdminAPIAcceptanceServer(t)
+	pool, handler, store := newAdminAPIAcceptanceServer(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	user, err := store.CreatePasswordUser(ctx, "token-hook-user", "hook@token-hook.test", "token-hook-password-1", identity.RoleAdmin)
@@ -52,6 +52,42 @@ func TestTokenHookReissuesCurrentClaimsAndRefusesDisabledAccounts(t *testing.T) 
 		}
 		return response.Code, decoded.Session
 	}
+	applicant, _, err := store.FindOrCreateGitHubUser(ctx, 42, "scoped", "scoped@token-hook.test", identity.RoleApplicant)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, scopeSession, err := store.CreateSession(ctx, applicant.ID, "application access", net.ParseIP("192.0.2.41"), time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	scopeSID := acceptanceUUID(t)
+	if err := store.RecordHydraLoginSession(ctx, scopeSession.ID, scopeSID, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	appID := insertAcceptanceCatalogApp(t, pool, "app", "https://app.example.test/health")
+	grantID, err := store.RequestAccess(ctx, applicant.ID, appID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refresh := func(want int) {
+		t.Helper()
+		code, claims := call(tokenHookAcceptanceToken, applicant.ID, scopeSID, "refresh_token")
+		if code != want {
+			t.Fatalf("scoped token status %d, want %d", code, want)
+		}
+		if code == http.StatusOK && claims["id_token"]["role"] != "developer" {
+			t.Fatal("incorrect scoped application role")
+		}
+	}
+	refresh(http.StatusForbidden)
+	if _, err := store.DecideAccess(ctx, user.ID, grantID, "approved"); err != nil {
+		t.Fatal(err)
+	}
+	refresh(http.StatusOK)
+	if _, err := store.DecideAccess(ctx, user.ID, grantID, "revoked"); err != nil {
+		t.Fatal(err)
+	}
+	refresh(http.StatusForbidden)
 	hook := func(token, subject string) (int, map[string]map[string]any) {
 		t.Helper()
 		return call(token, subject, sid, "refresh_token")

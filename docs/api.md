@@ -16,7 +16,7 @@ unset credential disables its endpoints, which then answer `503`.
 
 | Credential | Grants |
 |---|---|
-| `SHAUTH_ADMIN_API_READ_TOKEN` | `GET /api/v1/*`. |
+| `SHAUTH_ADMIN_API_READ_TOKEN` | Administrative reads under `/api/v1/`. The personal and app access endpoints below require a browser session. |
 | `SHAUTH_ADMIN_API_WRITE_TOKEN` | State changes under `/internal/`. |
 | `SHAUTH_VALIDATION_STATUS_TOKEN` | The application catalog reads, which the admin read token also accepts. |
 | `SHAUTH_SESSION_RESET_TOKEN` | `POST /internal/sessions/reset` only. |
@@ -140,3 +140,26 @@ The `/account` page shows the same information.
 | `POST /internal/validator/jobs/{id}/complete` | The validator. |
 | `POST /internal/validator/browser-bootstraps` | The validator. |
 | `GET /healthz` | The container scheduler. Unauthenticated and shallow. |
+
+## Application access requests
+
+These endpoints use a Shauth browser session. POST requests require form
+encoding, the matching `_csrf` value from the Shauth page and a same-origin
+request. The administrator endpoints additionally require the admin role.
+The administration bearer tokens cannot stand in for the person deciding.
+
+| Endpoint | Action |
+| --- | --- |
+| `GET /api/v1/access` | Read requestable apps, their IDs and your request history. |
+| `POST /api/v1/access` | Submit `app_id` for administrator review. |
+| `GET /api/v1/admin/access` | Review requests with requester identity, app, date and status. |
+| `POST /api/v1/admin/access/{id}` | Submit a decision of `approved`, `denied` or `revoked` using the request ID. |
+
+A conflict returns 409. A rate limit returns 429. Each person can submit up
+to five requests per hour and have ten pending. A pending or approved request
+cannot be repeated. Wait at least 24 hours from submission before reapplying
+to the same app after a denial or revocation.
+
+Browser forms use the same permissions and decisions. Open `/access` to
+view or submit a request. Open `/admin/access` to review requests. The review
+form posts to `/admin/access/{id}`.

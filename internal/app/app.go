@@ -527,6 +527,14 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("/userinfo", s.hydraPublic)
 	mux.HandleFunc("GET /{$}", s.home)
 	mux.HandleFunc("GET /apps", s.apps)
+	mux.HandleFunc("GET /access", s.accessRequests)
+	mux.HandleFunc("POST /access", s.accessRequests)
+	mux.HandleFunc("GET /admin/access", s.accessRequests)
+	mux.HandleFunc("POST /admin/access/{id}", s.accessRequests)
+	mux.HandleFunc("GET /api/v1/access", s.accessRequests)
+	mux.HandleFunc("POST /api/v1/access", s.accessRequests)
+	mux.HandleFunc("GET /api/v1/admin/access", s.accessRequests)
+	mux.HandleFunc("POST /api/v1/admin/access/{id}", s.accessRequests)
 	mux.HandleFunc("GET /apps/{id}/validation", s.appValidationStatus)
 	mux.HandleFunc("GET /api/v1/apps", s.applicationsAPI)
 	mux.HandleFunc("GET /api/v1/apps/validations", s.applicationValidationStatusAPI)
@@ -1136,6 +1144,18 @@ func (s *Server) githubCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !allowed {
+		// Only a deliberate request-access sign-in or a returning restricted
+		// account may start a session without a matching GitHub rule.
+		scoped, err := s.store.Applicant(r.Context(), profile.ID)
+		if err != nil {
+			s.failPage(w, r, 500, "Could not check GitHub application access.")
+			return
+		}
+		if scoped || transaction.Next == "/access" {
+			role, allowed = identity.RoleApplicant, true
+		}
+	}
+	if !allowed {
 		s.recordSignIn(r, identity.AuditSignInFailed, "github", profile.Login, "", "no GitHub access rule grants this account a role")
 		// The account may still hold sessions and tokens from when a rule
 		// admitted it. GitHub has just said no rule does any longer, so
@@ -1345,6 +1365,9 @@ func (s *Server) hydraLogin(w http.ResponseWriter, r *http.Request) {
 		s.failPage(w, r, http.StatusBadGateway, "could not load OAuth login request")
 		return
 	}
+	if !s.checkClient(w, r, user, loginRequest.Client.ID) {
+		return
+	}
 	if loginRequest.Skip && loginRequest.Subject != user.ID {
 		s.failPage(w, r, http.StatusForbidden, "This sign-in request belongs to a different account. Return to the application and sign in again.")
 		return
@@ -1400,6 +1423,9 @@ func (s *Server) hydraConsent(w http.ResponseWriter, r *http.Request) {
 	}
 	if consent.Subject != user.ID {
 		s.failPage(w, r, http.StatusForbidden, consentSubjectMismatch)
+		return
+	}
+	if !s.checkClient(w, r, user, consent.ClientID) {
 		return
 	}
 	managed, err := s.store.IsManagedOIDCClient(r.Context(), consent.ClientID)
@@ -1555,7 +1581,15 @@ func (s *Server) acceptHydraConsent(ctx context.Context, challenge string, conse
 	if err != nil {
 		return "", err
 	}
+	allowed, err := s.store.MayUseClient(ctx, user, consent.ClientID)
+	if err != nil || !allowed {
+		return "", errors.New("application access unavailable")
+	}
 	claims := oidcIdentityClaims(user)
+	if user.Role == identity.RoleApplicant {
+		// The gateway accepts developer claims only within the approved client.
+		claims["role"] = identity.RoleDeveloper
+	}
 	payload := map[string]any{"grant_scope": scopes, "remember": true, "remember_for": int64(policy.OIDCSessionLifetime / time.Second), "session": map[string]any{"id_token": claims, "access_token": claims}}
 	if client, ok := s.nativeClient(consent.ClientID); ok {
 		if !slices.Equal(consent.Audience, []string{client.Resource()}) {
@@ -1982,7 +2016,30 @@ func setMonitoringPageURLs(apps []managedAppView, role identity.Role) {
 	}
 }
 
-func (s *Server) catalogFor(ctx context.Context, role identity.Role) ([]managedAppView, error) {
+func (s *Server) catalogFor(ctx context.Context, user identity.User) ([]managedAppView, error) {
+	role := user.Role
+	if role == identity.RoleApplicant {
+		grants, err := s.store.AccessRequests(ctx, user.ID, false)
+		if err != nil {
+			return nil, err
+		}
+		approved := map[string]bool{}
+		for _, g := range grants {
+			if g.Status == "approved" {
+				approved[g.AppID] = true
+			}
+		}
+		apps, err := s.store.ListManagedApps(ctx)
+		if err != nil {
+			return nil, err
+		}
+		apps = slices.DeleteFunc(apps, func(app identity.ManagedApp) bool { return !approved[app.ID] })
+		validations, err := s.store.LatestAppValidationRuns(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return s.viewsWithStatus(ctx, apps, validations), nil
+	}
 	apps, err := s.appViews(ctx)
 	if err != nil {
 		return nil, err
@@ -2000,7 +2057,7 @@ func (s *Server) apps(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/login?next=/apps", http.StatusSeeOther)
 		return
 	}
-	apps, err := s.catalogFor(r.Context(), user.Role)
+	apps, err := s.catalogFor(r.Context(), user)
 	if err != nil {
 		observe.Errorf("list applications: %v", err)
 		s.failPage(w, r, http.StatusInternalServerError, "The application catalog could not be loaded.")
@@ -2019,7 +2076,8 @@ func (s *Server) appValidationStatus(w http.ResponseWriter, r *http.Request) {
 	// count as the person being active, or an unattended tab would keep the
 	// session alive forever; once the session has ended the page is sent to
 	// sign in instead of polling a refusal it never shows.
-	if _, _, err := s.peekCurrent(r); err != nil {
+	user, _, err := s.peekCurrent(r)
+	if err != nil {
 		if r.Header.Get("HX-Request") == "true" {
 			w.Header().Set("HX-Redirect", "/login?next="+url.QueryEscape("/apps"))
 		}
@@ -2029,6 +2087,9 @@ func (s *Server) appValidationStatus(w http.ResponseWriter, r *http.Request) {
 	app, err := s.store.ManagedApp(r.Context(), r.PathValue("id"))
 	if err != nil {
 		s.failPage(w, r, http.StatusNotFound, "application not found")
+		return
+	}
+	if !s.checkClient(w, r, user, app.OIDCClientID) {
 		return
 	}
 	validations, err := s.store.LatestAppValidationRunsForApp(r.Context(), app.ID)
@@ -4204,6 +4265,8 @@ func templateHelpers() template.FuncMap {
 			switch fmt.Sprint(role) {
 			case string(identity.RoleAdmin):
 				return "Administrator"
+			case string(identity.RoleApplicant):
+				return "App access only"
 			case string(identity.RoleDeveloper):
 				return "Developer"
 			default:
@@ -4416,6 +4479,9 @@ func (s *Server) hydraAccept(ctx context.Context, path, challenge string, payloa
 }
 
 type hydraLoginRequest struct {
+	Client struct {
+		ID string `json:"client_id"`
+	} `json:"client"`
 	SessionID  string `json:"session_id"`
 	Subject    string `json:"subject"`
 	Skip       bool   `json:"skip"`

@@ -27,6 +27,7 @@ type hydraTokenHookRequest struct {
 		Extra map[string]any `json:"extra"`
 	} `json:"session"`
 	Request struct {
+		ClientID   string   `json:"client_id"`
 		GrantTypes []string `json:"grant_types"`
 	} `json:"request"`
 }
@@ -105,6 +106,15 @@ func (s *Server) hydraTokenHook(w http.ResponseWriter, r *http.Request) {
 	// relies on, live in the same maps; they are carried over and only the
 	// identity claims Shauth owns are replaced.
 	claims := oidcIdentityClaims(user)
+	if user.Role == identity.RoleApplicant {
+		client := request.Request.ClientID
+		allowed, err := s.store.MayUseClient(r.Context(), user, client)
+		if err != nil || !allowed {
+			writeAdminAPIError(w, http.StatusForbidden, "application access is not active")
+			return
+		}
+		claims["role"] = identity.RoleDeveloper
+	}
 	accessToken := maps.Clone(request.Session.Extra)
 	if accessToken == nil {
 		accessToken = map[string]any{}

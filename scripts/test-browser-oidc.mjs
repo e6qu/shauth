@@ -132,7 +132,8 @@ try {
   await page.goto(`${issuer}/admin/users`);
   await page.locator("#new-username").fill(username);
   await page.locator("#new-email").fill(`${username}@localhost.test`);
-  await page.locator("#new-password").fill(crypto.randomBytes(24).toString("base64url"));
+  const requesterPassword = crypto.randomBytes(24).toString("base64url");
+  await page.locator("#new-password").fill(requesterPassword);
   await page.getByRole("button", { name: "Create local user" }).click();
   await page.locator("#users").getByRole("link", { name: username }).waitFor();
   await page.locator("#user-create-feedback").getByRole("status").filter({ hasText: `Created the account ${username}.` }).waitFor();
@@ -153,6 +154,26 @@ try {
     `${issuer}/assets/theme.js`,
   ]);
   assert.deepEqual(browserErrors, []);
+
+  const requester = await browser.newPage();
+  await requester.goto(issuer + "/login?next=/access");
+  await requester.locator("#username").fill(username);
+  await requester.locator("#password").fill(requesterPassword);
+  await requester.getByRole("button", { name: "Sign in with password" }).click();
+  await requester.waitForURL(issuer + "/access");
+  const request = requester.getByRole("button", {name: /^Request access to /}).first();
+  const application = await request.locator("..").locator("..").getByRole("heading").innerText();
+  await request.click();
+  await requester.getByRole("status").filter({hasText:"Request sent"}).waitFor();
+  assert.equal((await requester.request.get(issuer + "/api/v1/admin/access")).status(), 403);
+  await page.goto(issuer + "/admin/access");
+  const item = page.getByRole("article").filter({hasText:username}).filter({hasText:application});
+  await item.getByRole("button",{name:"Approve"}).click();
+  await item.getByRole("button",{name:"Revoke access"}).waitFor();
+  const access = await (await requester.request.get(issuer + "/api/v1/access")).json();
+  assert.equal(access.requests[0].status, "approved");
+  assert.equal(access.requests[0].app, application);
+  await requester.close();
 } finally {
   await browser.close();
   await new Promise((resolve) => server.close(resolve));

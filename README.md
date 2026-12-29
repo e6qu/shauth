@@ -20,6 +20,19 @@ The Chromium validator tests sign-in and global sign-out for registered apps.
 
 [Architecture diagram](docs/architecture.md#architecture-diagram) · [Sign-in sequence](docs/architecture.md#sign-in-sequence) · [Sign-out sequence](docs/architecture.md#sign-out-sequence) · [Implemented standards](docs/architecture.md#implemented-standards)
 
+## Request access to an app
+
+Choose **Request app access with GitHub** on the sign-in page. New requesters
+need a GitHub account with a verified primary email. Existing users can choose
+**Apps → Request app access**. Select an app and return to check its status.
+An approved app appears under **Apps**.
+
+Administrators use **Administration → Access requests** to approve, deny or
+revoke a request. Approval covers one registered app. It grants the developer
+role inside that app only. A newcomer gets no general developer or admin role.
+Existing role and team permissions still apply. Revoking a grant ends the
+user's sessions. See [limits and API access](docs/api.md#application-access-requests).
+
 ## Get started
 
 | Goal | Guide |
