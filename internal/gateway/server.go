@@ -391,11 +391,23 @@ func (server *Server) callback(response http.ResponseWriter, request *http.Reque
 	}
 	verified, err := server.verifier.Verify(request.Context(), rawIDToken)
 	if err != nil {
+		observe.Warnf("OIDC gateway rejected ID token verification")
 		http.Error(response, "ID token verification failed", http.StatusUnauthorized)
 		return
 	}
 	var claims identityClaims
-	if err := verified.Claims(&claims); err != nil || claims.Subject == "" || claims.ProviderSessionID == "" || claims.Username == "" || claims.Email == "" || !claims.EmailVerified || (claims.Role != "developer" && claims.Role != "admin") || subtle.ConstantTimeCompare([]byte(claims.Nonce), []byte(pending.Nonce)) != 1 {
+	if err := verified.Claims(&claims); err != nil {
+		var badType *json.UnmarshalTypeError
+		if errors.As(err, &badType) && badType.Field == "validation_until" {
+			observe.Warnf("OIDC gateway rejected validation deadline encoding")
+		} else {
+			observe.Warnf("OIDC gateway could not decode identity claims")
+		}
+		http.Error(response, "ID token identity is incomplete", http.StatusUnauthorized)
+		return
+	}
+	if claims.Subject == "" || claims.ProviderSessionID == "" || claims.Username == "" || claims.Email == "" || !claims.EmailVerified || (claims.Role != "developer" && claims.Role != "admin") || subtle.ConstantTimeCompare([]byte(claims.Nonce), []byte(pending.Nonce)) != 1 {
+		observe.Warnf("OIDC gateway rejected identity or nonce")
 		http.Error(response, "ID token identity is incomplete", http.StatusUnauthorized)
 		return
 	}
