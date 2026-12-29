@@ -1824,7 +1824,7 @@ func (s *Store) FindOrCreateGitHubUser(ctx context.Context, githubID int64, logi
 		if user.DisabledAt != nil {
 			return User{}, false, ErrUserInactive
 		}
-		demoted := user.Role == RoleAdmin && role != RoleAdmin
+		demoted := (user.Role == RoleAdmin && role != RoleAdmin) || (user.Role != RoleApplicant && role == RoleApplicant)
 		if user.Role != role || user.Email != email || !user.EmailVerified || user.GitHubLogin != login {
 			if email == "" {
 				email = user.Email

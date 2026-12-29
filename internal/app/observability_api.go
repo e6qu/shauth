@@ -503,7 +503,7 @@ func (s *Server) myAppsAPI(w http.ResponseWriter, r *http.Request) {
 		writeAdminAPIError(w, http.StatusUnauthorized, "sign-in required")
 		return
 	}
-	views, err := s.catalogFor(r.Context(), user.Role)
+	views, err := s.catalogFor(r.Context(), user)
 	if err != nil {
 		writeOperationFailure(w, "list your applications", err)
 		return

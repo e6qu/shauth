@@ -2656,6 +2656,165 @@
           }
         }
       }
+    },
+    "/api/v1/access": {
+      "get": {
+        "operationId": "myAccess",
+        "summary": "List available apps and your access requests",
+        "security": [
+          {
+            "BrowserSession": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Access requests and applications"
+          },
+          "401": {
+            "description": "Sign in required"
+          },
+          "403": {
+            "description": "Permission or CSRF check failed"
+          }
+        }
+      },
+      "post": {
+        "operationId": "requestAccess",
+        "summary": "Request access to a managed app",
+        "security": [
+          {
+            "BrowserSession": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Request identifier and recorded action"
+          },
+          "401": {
+            "description": "Sign in required"
+          },
+          "403": {
+            "description": "Permission or CSRF check failed"
+          },
+          "409": {
+            "description": "Request cannot be changed"
+          },
+          "429": {
+            "description": "Request limit reached"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "_csrf",
+                  "app_id"
+                ],
+                "properties": {
+                  "_csrf": {
+                    "type": "string"
+                  },
+                  "app_id": {
+                    "type": "string",
+                    "format": "uuid"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/access": {
+      "get": {
+        "operationId": "reviewAccess",
+        "summary": "List access requests as an administrator",
+        "security": [
+          {
+            "BrowserSession": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Access requests and applications"
+          },
+          "401": {
+            "description": "Sign in required"
+          },
+          "403": {
+            "description": "Permission or CSRF check failed"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/access/{id}": {
+      "post": {
+        "operationId": "decideAccess",
+        "summary": "Approve, deny or revoke a grant as an administrator",
+        "security": [
+          {
+            "BrowserSession": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Request identifier and recorded action"
+          },
+          "401": {
+            "description": "Sign in required"
+          },
+          "403": {
+            "description": "Permission or CSRF check failed"
+          },
+          "409": {
+            "description": "Request cannot be changed"
+          },
+          "429": {
+            "description": "Request limit reached"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "_csrf",
+                  "decision"
+                ],
+                "properties": {
+                  "_csrf": {
+                    "type": "string"
+                  },
+                  "decision": {
+                    "type": "string",
+                    "enum": [
+                      "approved",
+                      "denied",
+                      "revoked"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -2767,7 +2926,8 @@
             "type": "string",
             "enum": [
               "admin",
-              "developer"
+              "developer",
+              "applicant"
             ]
           },
           "disabled_at": {
