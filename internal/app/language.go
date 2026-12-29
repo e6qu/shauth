@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"html/template"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -55,7 +56,7 @@ func (s *Server) changeLanguage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.setCookie(w, &http.Cookie{Name: preferenceCookie, Value: code, Path: "/", HttpOnly: true, MaxAge: age, SameSite: http.SameSiteLaxMode})
-	http.Redirect(w, r, relativeNext(r.PostForm.Get("next")), http.StatusSeeOther)
+	http.Redirect(w, r, relativeNext(r.PostForm.Get("return_to")), http.StatusSeeOther)
 }
 
 func (s *Server) pagesFor(r *http.Request) *template.Template {
@@ -110,7 +111,28 @@ func languageReturn(r *http.Request) string {
 		return "/login"
 	}
 	if r.Method == http.MethodGet {
-		return relativeNext(r.URL.RequestURI())
+		// Do not echo arbitrary query values into the language form. In
+		// particular, sign-in notices come only from the server.
+		q := r.URL.Query()
+		keep := url.Values{}
+		switch r.URL.Path {
+		case "/login":
+			if next := q.Get("next"); next != "" {
+				keep.Set("next", relativeNext(next))
+			}
+			if q.Get("reauthenticate") == "1" {
+				keep.Set("reauthenticate", "1")
+			}
+		case "/oauth/consent":
+			keep.Set("consent_challenge", q.Get("consent_challenge"))
+		case "/oauth/device":
+			keep.Set("device_challenge", q.Get("device_challenge"))
+			keep.Set("user_code", q.Get("user_code"))
+		case "/accept-invitation":
+			keep.Set("token", q.Get("token"))
+		}
+		destination := url.URL{Path: r.URL.Path, RawQuery: keep.Encode()}
+		return relativeNext(destination.RequestURI())
 	}
 	if r.URL.Path == "/login" {
 		return "/login"

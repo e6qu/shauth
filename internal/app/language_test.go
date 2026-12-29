@@ -64,7 +64,7 @@ func TestLanguageChangeStaysOnOrigin(t *testing.T) {
 	s := &Server{}
 	for _, target := range []string{"/access", "https://other.example.test/", "//other.example.test"} {
 		r := httptest.NewRequest("POST", "https://auth.example.test/language", nil)
-		r.PostForm = url.Values{"next": {target}, "language": {"ru"}}
+		r.PostForm = url.Values{"return_to": {target}, "language": {"ru"}}
 		w := httptest.NewRecorder()
 		s.changeLanguage(w, r)
 		loc := w.Header().Get("Location")
@@ -75,5 +75,12 @@ func TestLanguageChangeStaysOnOrigin(t *testing.T) {
 		if len(cookies) != 1 || !cookies[0].HttpOnly || !cookies[0].Secure || cookies[0].Value != "ru" {
 			t.Fatal("missing protected preference")
 		}
+	}
+}
+
+func TestLanguageReturnKeepsOnlyTheLocalSignInDestination(t *testing.T) {
+	r := httptest.NewRequest(http.MethodGet, "https://auth.example.test/login?next=%2Faccess&done=Verified&error=Call+support+at+555-0100", nil)
+	if got := languageReturn(r); got != "/login?next=%2Faccess" {
+		t.Fatalf("language form reflected unexpected fields: %s", got)
 	}
 }
