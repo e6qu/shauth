@@ -8,6 +8,7 @@ import (
 	"io"
 	"maps"
 	"net/http"
+	"time"
 
 	"github.com/e6qu/shauth/internal/identity"
 	"github.com/e6qu/shauth/internal/observe"
@@ -122,7 +123,8 @@ func (s *Server) hydraTokenHook(w http.ResponseWriter, r *http.Request) {
 				writeAdminAPIError(w, http.StatusForbidden, "validation session is unavailable")
 				return
 			}
-			claims["validation_until"] = deadline.Unix()
+			// Keep the signed deadline stable across Hydra's JSON number conversions.
+			claims["validation_until"] = deadline.UTC().Format(time.RFC3339)
 		}
 	}
 	accessToken := maps.Clone(request.Session.Extra)

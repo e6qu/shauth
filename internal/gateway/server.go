@@ -44,14 +44,19 @@ type transaction struct {
 }
 
 type identityClaims struct {
-	ValidationUntil   int64  `json:"validation_until"`
-	Subject           string `json:"sub"`
-	ProviderSessionID string `json:"sid"`
-	Username          string `json:"preferred_username"`
-	Email             string `json:"email"`
-	EmailVerified     bool   `json:"email_verified"`
-	Role              string `json:"role"`
-	Nonce             string `json:"nonce"`
+	ValidationUntil   time.Time `json:"validation_until"`
+	Subject           string    `json:"sub"`
+	ProviderSessionID string    `json:"sid"`
+	Username          string    `json:"preferred_username"`
+	Email             string    `json:"email"`
+	EmailVerified     bool      `json:"email_verified"`
+	Role              string    `json:"role"`
+	Nonce             string    `json:"nonce"`
+}
+
+func (claims identityClaims) liveValidation(now time.Time) bool {
+	// Cookie Max-Age is in whole seconds. A zero value would omit the limit.
+	return claims.Role == "developer" && claims.ValidationUntil.Sub(now) >= time.Second
 }
 
 type logoutClaims struct {
@@ -397,12 +402,7 @@ func (server *Server) callback(response http.ResponseWriter, request *http.Reque
 	}
 	var claims identityClaims
 	if err := verified.Claims(&claims); err != nil {
-		var badType *json.UnmarshalTypeError
-		if errors.As(err, &badType) && badType.Field == "validation_until" {
-			observe.Warnf("OIDC gateway rejected validation deadline encoding")
-		} else {
-			observe.Warnf("OIDC gateway could not decode identity claims")
-		}
+		observe.Warnf("OIDC gateway could not decode identity claims")
 		http.Error(response, "ID token identity is incomplete", http.StatusUnauthorized)
 		return
 	}
@@ -411,7 +411,8 @@ func (server *Server) callback(response http.ResponseWriter, request *http.Reque
 		http.Error(response, "ID token identity is incomplete", http.StatusUnauthorized)
 		return
 	}
-	validation := server.config.AdminOnly && claims.Role == "developer" && claims.ValidationUntil > server.now().Unix()
+	now := server.now()
+	validation := server.config.AdminOnly && claims.liveValidation(now)
 	if server.config.AdminOnly && claims.Role != "admin" && !validation {
 		http.Error(response, "Administrator access required", http.StatusForbidden)
 		return
@@ -434,19 +435,18 @@ func (server *Server) callback(response http.ResponseWriter, request *http.Reque
 			return
 		}
 	}
-	now := server.now()
 	session := Session{ID: sessionID, Subject: claims.Subject, ProviderSessionID: claims.ProviderSessionID, IDToken: rawIDToken, Username: claims.Username, Email: claims.Email, Role: claims.Role, ExpiresAt: now.Add(server.config.SessionMaxAge)}
 	if validation {
 		session.Validation = true
-		if limit := time.Unix(claims.ValidationUntil, 0); limit.Before(session.ExpiresAt) {
-			session.ExpiresAt = limit
+		if claims.ValidationUntil.Before(session.ExpiresAt) {
+			session.ExpiresAt = claims.ValidationUntil
 		}
 	}
 	if err := server.store.Create(request.Context(), session, browserToken, now); err != nil {
 		http.Error(response, "Could not persist application session", http.StatusInternalServerError)
 		return
 	}
-	server.setCookie(response, server.sessionCookieName(), base64.RawURLEncoding.EncodeToString(browserToken), server.config.SessionMaxAge)
+	server.setCookie(response, server.sessionCookieName(), base64.RawURLEncoding.EncodeToString(browserToken), session.ExpiresAt.Sub(now))
 	http.Redirect(response, request, pending.ReturnTo, http.StatusSeeOther)
 }
 
