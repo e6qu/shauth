@@ -208,6 +208,22 @@ func (s *Server) nativeIntrospect(w http.ResponseWriter, r *http.Request) {
 		inactive()
 		return
 	}
+	if s.store.AdminOnly(client.ID) {
+		user, err := s.store.UserByID(r.Context(), owner)
+		if err != nil {
+			writeAdminAPIError(w, http.StatusServiceUnavailable, "account state is unavailable")
+			return
+		}
+		allowed, err := s.store.MayUseClient(r.Context(), user, client.ID)
+		if err != nil {
+			writeAdminAPIError(w, http.StatusServiceUnavailable, "application policy is unavailable")
+			return
+		}
+		if !allowed {
+			inactive()
+			return
+		}
+	}
 	writeAdminAPIJSON(w, http.StatusOK, result.introspectedToken)
 }
 

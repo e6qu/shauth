@@ -36,7 +36,7 @@ func NewSES(ctx context.Context, region, from string) (*SES, error) {
 	return &SES{client: sesv2.NewFromConfig(cfg), from: from}, nil
 }
 func (s *SES) SendInvitation(ctx context.Context, email, link string) error {
-	_, err := s.client.SendEmail(ctx, &sesv2.SendEmailInput{FromEmailAddress: aws.String(s.from), Destination: &types.Destination{ToAddresses: []string{email}}, Content: &types.EmailContent{Simple: &types.Message{Subject: &types.Content{Data: aws.String("You have been invited to Shauth")}, Body: &types.Body{Text: &types.Content{Data: aws.String("Accept your invitation and set a password: " + link)}}}}})
+	_, err := s.client.SendEmail(ctx, &sesv2.SendEmailInput{FromEmailAddress: aws.String(s.from), Destination: &types.Destination{ToAddresses: []string{email}}, Content: &types.EmailContent{Simple: &types.Message{Subject: &types.Content{Charset: aws.String("UTF-8"), Data: aws.String("Shauth invitation / Приглашение в Shauth")}, Body: &types.Body{Text: &types.Content{Charset: aws.String("UTF-8"), Data: aws.String("Accept your invitation and set a password.\nПримите приглашение и задайте пароль.\n\n" + link)}}}}})
 	if err != nil {
 		return fmt.Errorf("send Amazon Simple Email Service invitation: %w", err)
 	}

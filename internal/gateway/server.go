@@ -44,6 +44,7 @@ type transaction struct {
 }
 
 type identityClaims struct {
+	ValidationUntil   int64  `json:"validation_until"`
 	Subject           string `json:"sub"`
 	ProviderSessionID string `json:"sid"`
 	Username          string `json:"preferred_username"`
@@ -281,10 +282,14 @@ func (server *Server) healthz(response http.ResponseWriter, request *http.Reques
 	_, _ = response.Write([]byte("ok"))
 }
 
-func (server *Server) signedOut(response http.ResponseWriter, _ *http.Request) {
+func (server *Server) signedOut(response http.ResponseWriter, request *http.Request) {
 	response.Header().Set("Content-Type", "text/html; charset=utf-8")
 	response.Header().Set("Cache-Control", "no-store")
-	_, _ = response.Write([]byte(signedOutPage))
+	page := signedOutPage
+	if russianRequest(request) {
+		page = russianGateway.Replace(page)
+	}
+	_, _ = response.Write([]byte(page))
 }
 
 func (server *Server) frontchannelLogout(response http.ResponseWriter, request *http.Request) {
@@ -394,6 +399,11 @@ func (server *Server) callback(response http.ResponseWriter, request *http.Reque
 		http.Error(response, "ID token identity is incomplete", http.StatusUnauthorized)
 		return
 	}
+	validation := server.config.AdminOnly && claims.Role == "developer" && claims.ValidationUntil > server.now().Unix()
+	if server.config.AdminOnly && claims.Role != "admin" && !validation {
+		http.Error(response, "Administrator access required", http.StatusForbidden)
+		return
+	}
 	browserToken, err := randomBytes(32)
 	if err != nil {
 		http.Error(response, "Could not create application session", http.StatusInternalServerError)
@@ -414,6 +424,12 @@ func (server *Server) callback(response http.ResponseWriter, request *http.Reque
 	}
 	now := server.now()
 	session := Session{ID: sessionID, Subject: claims.Subject, ProviderSessionID: claims.ProviderSessionID, IDToken: rawIDToken, Username: claims.Username, Email: claims.Email, Role: claims.Role, ExpiresAt: now.Add(server.config.SessionMaxAge)}
+	if validation {
+		session.Validation = true
+		if limit := time.Unix(claims.ValidationUntil, 0); limit.Before(session.ExpiresAt) {
+			session.ExpiresAt = limit
+		}
+	}
 	if err := server.store.Create(request.Context(), session, browserToken, now); err != nil {
 		http.Error(response, "Could not persist application session", http.StatusInternalServerError)
 		return
@@ -447,7 +463,11 @@ func (server *Server) validation(response http.ResponseWriter, request *http.Req
 	}
 	response.Header().Set("Content-Type", "text/html; charset=utf-8")
 	response.Header().Set("Cache-Control", "no-store")
-	if err := validationPage.Execute(response, struct {
+	page := validationPage
+	if russianRequest(request) {
+		page = russianValidation
+	}
+	if err := page.Execute(response, struct {
 		Username string
 		Email    string
 		Role     string
@@ -674,6 +694,10 @@ func (server *Server) currentSession(request *http.Request) (Session, []byte, er
 		return Session{}, nil, errNoSession
 	}
 	session, err := server.store.Find(request.Context(), token, server.now())
+	// Existing sessions from before the restriction have no validation flag.
+	if err == nil && server.config.AdminOnly && session.Role != "admin" && !session.Validation {
+		return Session{}, nil, errNoSession
+	}
 	if errors.Is(err, ErrSessionNotFound) {
 		return Session{}, nil, errNoSession
 	}

@@ -114,7 +114,7 @@ func (s *Server) adminLogs(w http.ResponseWriter, r *http.Request) {
 		entries = append(entries, logRecord{Sequence: record.Sequence, At: record.At, Level: record.Level, Message: record.Message})
 	}
 	counts := s.serviceLog().Counts()
-	s.render(w, "logs", s.view(r, "Service log", map[string]any{
+	s.render(w, r, "logs", s.view(r, "Service log", map[string]any{
 		"SignedIn": true, "IsAdmin": true, "Entries": entries, "Error": message,
 		"Level": filter.MinimumLevel, "Contains": filter.Contains, "Limit": filter.Limit,
 		"Held": held, "Capacity": s.serviceLog().Capacity(),

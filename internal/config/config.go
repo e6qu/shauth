@@ -20,6 +20,7 @@ var tenantIDPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-5][0
 // administration application. Secrets are supplied solely through the runtime
 // environment, normally from AWS Secrets Manager.
 type Config struct {
+	AdminOnlyClients         []string
 	Address                  string
 	PublicURL                *url.URL
 	DatabaseURL              string
@@ -161,6 +162,14 @@ func Load(getenv func(string) string) (Config, error) {
 	if raw := getenv("SHAUTH_BOOTSTRAP_APPS_JSON"); raw != "" {
 		if err := json.Unmarshal([]byte(raw), &config.BootstrapApps); err != nil {
 			return Config{}, fmt.Errorf("SHAUTH_BOOTSTRAP_APPS_JSON must be valid JSON: %w", err)
+		}
+	}
+	if raw := getenv("SHAUTH_ADMIN_ONLY_CLIENTS"); raw != "" {
+		for _, id := range strings.Split(raw, ",") {
+			if !nativeClientID.MatchString(id) {
+				return Config{}, fmt.Errorf("SHAUTH_ADMIN_ONLY_CLIENTS requires comma-separated client IDs")
+			}
+			config.AdminOnlyClients = append(config.AdminOnlyClients, id)
 		}
 	}
 	if raw := getenv("SHAUTH_NATIVE_OAUTH_CLIENTS_JSON"); raw != "" {

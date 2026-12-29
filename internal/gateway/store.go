@@ -18,6 +18,7 @@ import (
 )
 
 type Session struct {
+	Validation        bool
 	ID                string
 	Subject           string
 	ProviderSessionID string
@@ -114,8 +115,8 @@ func (store *Store) Create(ctx context.Context, session Session, browserToken []
 		return fmt.Errorf("provider session was logged out before callback completion")
 	}
 	_, err = tx.Exec(ctx, `INSERT INTO oidc_gateway_sessions
-		(id,client_id,token_hash,issuer,subject,provider_session_id,id_token_ciphertext,username,email,role,created_at,expires_at)
-		VALUES ($1::uuid,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`, session.ID, store.clientID, tokenHash[:], store.issuer, session.Subject, session.ProviderSessionID, ciphertext, session.Username, session.Email, session.Role, now.UTC(), session.ExpiresAt.UTC())
+		(id,client_id,token_hash,issuer,subject,provider_session_id,id_token_ciphertext,username,email,role,created_at,expires_at,is_validation)
+		VALUES ($1::uuid,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`, session.ID, store.clientID, tokenHash[:], store.issuer, session.Subject, session.ProviderSessionID, ciphertext, session.Username, session.Email, session.Role, now.UTC(), session.ExpiresAt.UTC(), session.Validation)
 	if err != nil {
 		return fmt.Errorf("create gateway session: %w", err)
 	}
@@ -129,8 +130,8 @@ func (store *Store) Find(ctx context.Context, browserToken []byte, now time.Time
 	tokenHash := sha256.Sum256(browserToken)
 	var session Session
 	var ciphertext []byte
-	err := store.pool.QueryRow(ctx, `SELECT id::text,subject,provider_session_id,id_token_ciphertext,username,email,role,expires_at
-		FROM oidc_gateway_sessions WHERE client_id=$1 AND token_hash=$2 AND issuer=$3 AND revoked_at IS NULL AND expires_at>$4`, store.clientID, tokenHash[:], store.issuer, now.UTC()).Scan(&session.ID, &session.Subject, &session.ProviderSessionID, &ciphertext, &session.Username, &session.Email, &session.Role, &session.ExpiresAt)
+	err := store.pool.QueryRow(ctx, `SELECT id::text,subject,provider_session_id,id_token_ciphertext,username,email,role,expires_at,is_validation
+		FROM oidc_gateway_sessions WHERE client_id=$1 AND token_hash=$2 AND issuer=$3 AND revoked_at IS NULL AND expires_at>$4`, store.clientID, tokenHash[:], store.issuer, now.UTC()).Scan(&session.ID, &session.Subject, &session.ProviderSessionID, &ciphertext, &session.Username, &session.Email, &session.Role, &session.ExpiresAt, &session.Validation)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Session{}, ErrSessionNotFound
 	}

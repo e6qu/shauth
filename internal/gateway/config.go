@@ -17,6 +17,7 @@ import (
 var immutableApplicationRelease = regexp.MustCompile(`^(?:[0-9a-f]{12,64}|sha256:[0-9a-f]{64})$`)
 
 type Config struct {
+	AdminOnly              bool
 	Native                 *NativeAccess
 	Address                string
 	Issuer                 *url.URL
@@ -67,6 +68,13 @@ func Load(getenv func(string) string) (Config, error) {
 		SessionMaxAge:   8 * time.Hour,
 		ReleaseRevision: strings.TrimSpace(getenv("APPLICATION_RELEASE_REVISION")),
 		InsecureCookie:  getenv("OIDC_GATEWAY_ALLOW_INSECURE_COOKIE") == "true",
+	}
+	switch getenv("OIDC_GATEWAY_ADMIN_ONLY") {
+	case "true":
+		config.AdminOnly = true
+	case "", "false":
+	default:
+		return Config{}, fmt.Errorf("OIDC_GATEWAY_ADMIN_ONLY requires true or false")
 	}
 	if configured := strings.TrimSpace(getenv("OIDC_GATEWAY_SESSION_MAX_AGE")); configured != "" {
 		config.SessionMaxAge, err = time.ParseDuration(configured)
